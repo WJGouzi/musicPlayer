@@ -1,0 +1,262 @@
+{
+  "updatedAt": "2026-12-05T05:41:37+00:00",
+  "tracks": [
+    {
+      "id": "mRqz49r",
+      "title": "Fer Bronckers - Drunken Banana",
+      "genre": "Electronic - Techno",
+      "duration": 298,
+      "permalink": "/FerBronckers/fer-bronckers-drunken-banana",
+      "is_streamable": true,
+      "user": {
+        "name": "Fer Bronckers"
+      }
+    },
+    {
+      "id": "ZRRBr6",
+      "title": "ya twin (your mom edition)",
+      "genre": "Dubstep",
+      "duration": 114,
+      "permalink": "/ronniestelly/ya-twin-your-mom-edition",
+      "is_streamable": true,
+      "user": {
+        "name": "Ronnie Stelly"
+      }
+    },
+    {
+      "id": "x5Bm6a3",
+      "title": "Bear In Mind ft. The BloodFunks",
+      "genre": "Hip-Hop/Rap",
+      "duration": 214,
+      "permalink": "/Grixxly/bear-in-mind-ft-the-bloodfunks",
+      "is_streamable": true,
+      "user": {
+        "name": "Grixxly"
+      }
+    },
+    {
+      "id": "6EM64w9",
+      "title": "Fontaines D.C. - Starburster (WALDN & Jayceeoh Remix) [MOBLAND}",
+      "genre": "Dubstep",
+      "duration": 156,
+      "permalink": "/jayceeoh/fontaines-dc-starburster-waldn-jayceeoh-remix-mobland",
+      "is_streamable": true,
+      "user": {
+        "name": "JAYCEEOH"
+      }
+    },
+    {
+      "id": "JZ3BbX6",
+      "title": "leftover szn x 2KEV2KRAY - Entlassen",
+      "genre": "Electronic",
+      "duration": 149,
+      "permalink": "/phuture/leftover-szn-x-2kev2kray-entlassen",
+      "is_streamable": true,
+      "user": {
+        "name": "Phuture Collective"
+      }
+    },
+    {
+      "id": "QN05kPw",
+      "title": "Flowmie Homie",
+      "genre": "Dubstep",
+      "duration": 198,
+      "permalink": "/isthisrrio/flowmie-homie",
+      "is_streamable": true,
+      "user": {
+        "name": "RRIO"
+      }
+    },
+    {
+      "id": "wz6xaKK",
+      "title": "Jazcardan - Redituable",
+      "genre": "Ambient",
+      "duration": 189,
+      "permalink": "/Jazcardan/jazcardan-redituable",
+      "is_streamable": true,
+      "user": {
+        "name": "Jazcardan"
+      }
+    },
+    {
+      "id": "3GMqR40",
+      "title": "我愿意 I'm Willing (Mandopop Version Original)",
+      "genre": "Pop",
+      "duration": 222,
+      "permalink": "/TheNewVocal/我愿意-im-willing-mandopop-version-original",
+      "is_streamable": true,
+      "user": {
+        "name": "Gideon Lo"
+      },
+      "language": "zh"
+    },
+    {
+      "id": "1RkjWX",
+      "title": "香水有毒 (Poisonous Perfume)",
+      "genre": "Pop",
+      "duration": 59,
+      "permalink": "/itsindesign/香水有毒-poisonous-perfume",
+      "is_streamable": true,
+      "user": {
+        "name": "Sin 🐣"
+      },
+      "language": "zh"
+    },
+    {
+      "id": "qyZ8E",
+      "title": "beijing welcomes you (scott young remix)",
+      "genre": "World",
+      "duration": 273,
+      "permalink": "/scottyoung/beijing-welcomes-you-scott-young-remix",
+      "is_streamable": true,
+      "user": {
+        "name": "scott young"
+      },
+      "language": "zh"
+    },
+    {
+      "id": "9p3116G",
+      "title": "Ugyen你還在",
+      "genre": "Hip-Hop/Rap",
+      "duration": 190,
+      "permalink": "/mugunashii/ugyen你還在",
+      "is_streamable": true,
+      "user": {
+        "name": "MUGUNASHII"
+      },
+      "language": "zh"
+    },
+    {
+      "id": "4kWmYRZ",
+      "title": "不動守候",
+      "genre": "Mandarinhiphop",
+      "duration": 206,
+      "permalink": "/mugunashii/不動守候",
+      "is_streamable": true,
+      "user": {
+        "name": "MUGUNASHII"
+      },
+      "language": "zh"
+    },
+    {
+      "id": "K9QRw",
+      "title": "Fly Free, feat. Tag & Nat Nesh",
+      "genre": "Pop",
+      "duration": 285,
+      "permalink": "/diegomrproducer/fly-free-feat-tag-nat-nesh",
+      "is_streamable": true,
+      "user": {
+        "name": "Diego The Producer"
+      },
+      "language": "en"
+    },
+    {
+      "id": "dYzGJ",
+      "title": "A little bit closer to you",
+      "genre": "Alternative",
+      "duration": 106,
+      "permalink": "/diegomrproducer/a-little-bit-closer-to-you",
+      "is_streamable": true,
+      "user": {
+        "name": "Diego The Producer"
+      },
+      "language": "en"
+    },
+    {
+      "id": "JPbx7",
+      "title": "Us is a mistake",
+      "genre": "Electronic",
+      "duration": 223,
+      "permalink": "/diegomrproducer/us-is-a-mistake-1",
+      "is_streamable": true,
+      "user": {
+        "name": "Diego The Producer"
+      },
+      "language": "en"
+    },
+    {
+      "id": "dYAgJ",
+      "title": "What if (Feat. Jennda)",
+      "genre": "R&B/Soul",
+      "duration": 228,
+      "permalink": "/diegomrproducer/what-if-feat-jennda",
+      "is_streamable": true,
+      "user": {
+        "name": "Diego The Producer"
+      },
+      "language": "en"
+    },
+    {
+      "id": "zK05p",
+      "title": "In Hindsight (feat. Hatsune Miku)",
+      "genre": "Drum & Bass",
+      "duration": 280,
+      "permalink": "/SenzaFineEDM/in-hindsight-feat.-hatsune-miku-211719",
+      "is_streamable": true,
+      "user": {
+        "name": "SenzaFine"
+      },
+      "language": "en"
+    },
+    {
+      "id": "EGzZJ",
+      "title": "Birdzhouse Freestyle[Español]",
+      "genre": "Hip-Hop/Rap",
+      "duration": 232,
+      "permalink": "/Thug0081/birdzhouse-freestyleespañol",
+      "is_streamable": true,
+      "user": {
+        "name": "Thug #0081"
+      },
+      "language": "es"
+    },
+    {
+      "id": "KpG5o",
+      "title": "Soy Bitcoin",
+      "genre": "Pop",
+      "duration": 178,
+      "permalink": "/marcoo/soy-bitcoin",
+      "is_streamable": true,
+      "user": {
+        "name": "Marcoo"
+      },
+      "language": "es"
+    },
+    {
+      "id": "gz53q",
+      "title": "Otro Nivel",
+      "genre": "Latin",
+      "duration": 150,
+      "permalink": "/AuggieVelarde/otro-nivel",
+      "is_streamable": true,
+      "user": {
+        "name": "Auggie Velarde"
+      },
+      "language": "es"
+    },
+    {
+      "id": "lZ4XmwG",
+      "title": "Piel de Reina",
+      "genre": "Hip-Hop/Rap",
+      "duration": 310,
+      "permalink": "/yosoygt/piel-de-reina",
+      "is_streamable": true,
+      "user": {
+        "name": "Yosoy"
+      },
+      "language": "es"
+    },
+    {
+      "id": "ab3ja",
+      "title": "Dime Si Me Quieres",
+      "genre": "Latin",
+      "duration": 176,
+      "permalink": "/AuggieVelarde/dime-si-me-quieres",
+      "is_streamable": true,
+      "user": {
+        "name": "Auggie Velarde"
+      },
+      "language": "es"
+    }
+  ]
+}

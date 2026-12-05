@@ -1,0 +1,39 @@
+name: tingyu
+description: 听屿本地与 Audius 混合音乐播放器
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.1"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  audio_metadata_reader: ^1.8.1
+  audio_service: ^0.18.19
+  audio_session: ^0.2.4
+  crypto: ^3.0.8
+  file_picker: ^13.4.1
+  http: ^1.6.0
+  just_audio: ^0.10.6
+  material_ui: ^1.12.0
+  path: ^1.9.1
+  path_provider: ^2.1.6
+  url_launcher: ^6.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/discover-tide.png
+    - assets/discover-chart.json
+    - assets/fonts/Manrope-OFL.txt
+  fonts:
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/Manrope.ttf
