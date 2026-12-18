@@ -1,0 +1,60 @@
+[package]
+name = "melune-desktop"
+version = "1.1.0"
+description = "MELUNE (听屿) — Minimalist, ad-free, pure on-device open-source desktop music player built with Tauri v2, Rust & Vue 3."
+authors = ["Hayden Xue <@HaydenXue>"]
+license = "GPL-3.0-only"
+edition = "2021"
+
+[lib]
+name = "melune_desktop_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-opener = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip", "brotli", "deflate"] }
+futures-util = "0.3"
+dashmap = "6"
+
+rusqlite = { version = "0.32", features = ["bundled"] }
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+aes-gcm = "0.10"
+rand = "0.8"
+sha2 = "0.10"
+md-5 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+
+symphonia = { version = "0.5", features = ["mp3", "flac", "aac", "isomp4", "ogg", "vorbis", "wav", "pcm", "alac"] }
+cpal = "0.15"
+ringbuf = "0.4"
+rustfft = "6"
+souvlaki = "0.8"
+
+lofty = "0.22"
+walkdir = "2"
+dirs = "5"
+url = "2"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+window-vibrancy = "0.6"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

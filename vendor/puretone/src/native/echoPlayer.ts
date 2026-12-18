@@ -1,0 +1,1311 @@
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { isDesktopRuntime } from '@/platform/runtime';
+import { tauriPlayerBridge, type DesktopAudioOutputDevice } from '@/platform/tauriBridges';
+import {
+  EQ_BAND_FREQUENCIES,
+  EQ_BAND_LABELS,
+  EQ_PRESET_BANDS,
+  type EqPresetId,
+} from '@/constants/audioEq';
+
+export type { DesktopAudioOutputDevice };
+
+export interface PlayerTrackMetadata {
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl?: string;
+  durationMs?: number;
+}
+
+export interface VocalRemovalConfigPayload {
+  enabled: boolean;
+  strength?: number;
+  lowCutHz?: number;
+  highCutHz?: number;
+  bassBoostDb?: number;
+}
+
+export interface PlayerStateSnapshot {
+  isPlaying: boolean;
+  isBuffering: boolean;
+  currentTimeMs: number;
+  durationMs: number;
+  volume: number;
+  speed: number;
+  repeatOne: boolean;
+  trackSeq: number;
+  currentQueueIndex?: number;
+  currentSongId?: string;
+  hasNativeAppendedFmTracks?: boolean;
+}
+
+interface ResumePoint {
+  songId: string;
+  hash: string;
+  positionMs: number;
+}
+
+export interface PlayerTimeEvent {
+  currentTimeMs: number;
+  durationMs: number;
+  isPlaying: boolean;
+  trackSeq: number;
+  sampledAt: number;
+  energy?: number;
+  envelope?: number[];
+  spectrum?: number[];
+}
+
+export interface PlayerStateEvent {
+  isPlaying: boolean;
+  isBuffering: boolean;
+  ended: boolean;
+  trackSeq: number;
+}
+
+export interface PlayerErrorEvent {
+  code: string;
+  message: string;
+  trackSeq: number;
+}
+
+export interface MediaCommandEvent {
+  command:
+    | 'play'
+    | 'pause'
+    | 'next'
+    | 'previous'
+    | 'seek'
+    | 'toggleFavorite'
+    | 'cyclePlayMode'
+    | 'startPersonalFm'
+    | 'playDailyRecommend'
+    | 'playCloudDisk'
+    | `playIndex:${number}`;
+  positionMs?: number;
+}
+
+export interface TrackAutoAdvancedEvent {
+  queueIndex: number;
+  trackSeq: number;
+}
+
+export type PlaybackRecoveryReason =
+  | 'upcoming_dropped'
+  | 'upcoming_refresh'
+  | 'stream_error'
+  | 'premature_eof'
+  | 'short_trial_stream';
+
+export interface PlaybackRecoveryEvent {
+  reason: PlaybackRecoveryReason;
+  positionMs: number;
+  errorCode: string;
+  message: string;
+  trackSeq: number;
+}
+
+export interface UpcomingNativeTrack {
+  mediaId?: string;
+  queueIndex: number;
+  url: string;
+  headers?: Record<string, string>;
+  metadata: PlayerTrackMetadata;
+  cacheKey?: string;
+  variantId?: string;
+  audioTrackIndex?: number;
+  resolvedAtMs?: number;
+  songId?: string;
+  hash?: string;
+  albumId?: string;
+  mixSongId?: number;
+}
+
+export interface NativePlaybackContextPayload {
+  dfid?: string;
+  mid: string;
+  userid?: string;
+  token?: string;
+  vipToken?: string;
+  vipType?: number;
+  quality?: string;
+  fmMode?: string;
+  fmPoolId?: number;
+  fmStationId?: string;
+  fmStationType?: number;
+}
+
+export interface NativeCatalogTrackPayload {
+  queuedByUser?: boolean;
+  id: string;
+  hash: string;
+  hash320?: string;
+  hashFlac?: string;
+  hashHigh?: string;
+  title: string;
+  artist: string;
+  album?: string;
+  coverUrl?: string;
+  durationMs?: number;
+  albumId?: string;
+  mixSongId?: number;
+  resolvedUrl?: string;
+}
+
+export { EQ_BAND_FREQUENCIES, EQ_BAND_LABELS, EQ_PRESET_BANDS, type EqPresetId };
+
+export interface LocalSpatialEffectItem {
+  id: string;
+  name: string;
+  source: string;
+  sizeBytes: number;
+  addedAt: number;
+}
+
+export interface ImportedSpatialEffectResult {
+  ok: boolean;
+  cancelled?: boolean;
+  id?: string;
+  name?: string;
+  source?: string;
+  sizeBytes?: number;
+  addedAt?: number;
+  error?: string;
+}
+
+export type TransitionModeId = 'rhythm' | 'natural' | 'fade' | 'gapless' | 'off';
+export type OutputGainDb = 0 | 2.5 | 4.5 | 6;
+
+export interface TrackVariantStatus {
+  activeVariantId: string;
+  isVariantActive: boolean;
+  audioTrackIndex: number;
+  availableAudioTracks: number;
+}
+
+export interface TrackAcousticProfileResult {
+  found: boolean;
+  trackKey?: string;
+  measuredLufs?: number;
+  estimatedBpm?: number;
+  introSoftEndMs?: number;
+  outroSoftAtMs?: number;
+  climaxStartMs?: number;
+  climaxEndMs?: number;
+}
+
+export interface TransitionConfigPayload {
+  mode: TransitionModeId;
+  durationMs: number;
+  beatSync: boolean;
+  fadeInEnabled: boolean;
+  fadeInMs: number;
+}
+
+export interface LoudnessStatsEvent {
+  measuredLufs: number;
+  targetLufs: number;
+  appliedGainDb: number;
+  integratedLufs: number;
+  levelingEnabled: boolean;
+}
+
+export interface OutputDeviceChangedEvent {
+  deviceName: string;
+  sampleRate: number;
+  isAuto: boolean;
+  fellBackToDefault: boolean;
+}
+
+export interface AudioStreamSpecEvent {
+  codec: string;
+  sampleRate: number;
+  bitDepth: number;
+  bitrateKbps: number;
+  channels: number;
+  outputSampleRate: number;
+  trackSeq: number;
+}
+
+export interface AudioCacheStats {
+  usedBytes: number;
+  maxBytes: number;
+  maxMb: number;
+}
+
+export interface PlaybackFlightEvent {
+  tsMs: number;
+  tag: string;
+  detail: string;
+}
+
+export interface ProcessExitReasonInfo {
+  tsMs: number;
+  reasonCode: number;
+  reasonLabel: string;
+  description: string;
+  importance: number;
+}
+
+export interface PlaybackDiagnosticsLiveInfo {
+  isScreenOn?: boolean;
+  isAppInForeground?: boolean;
+  dualDeckActive?: boolean;
+  catalogSize?: number;
+  queuedCount?: number;
+  hasNativeSession?: boolean;
+  playMode?: string;
+  transitionMode?: string;
+  isPlaying?: boolean;
+}
+
+export interface PlaybackDiagnosticsReport {
+  events: PlaybackFlightEvent[];
+  processExits: ProcessExitReasonInfo[];
+  formattedText: string;
+  live: PlaybackDiagnosticsLiveInfo;
+}
+
+export interface EchoPlayerPluginInterface {
+  readSpectrum(): Promise<{ bands?: number[] } | undefined>;
+  load(options: {
+    url: string;
+    headers?: Record<string, string>;
+    metadata: PlayerTrackMetadata;
+    autoPlay?: boolean;
+    trackSeq: number;
+    cacheKey?: string;
+    queueIndex?: number;
+    startPositionMs?: number;
+    isRecovery?: boolean;
+    variantId?: string;
+    audioTrackIndex?: number;
+    resolvedAtMs?: number;
+    songId?: string;
+    hash?: string;
+    albumId?: string;
+    mixSongId?: number;
+  }): Promise<void>;
+  crossfadeToTrack(options: {
+    url: string;
+    headers?: Record<string, string>;
+    metadata: PlayerTrackMetadata;
+    autoPlay?: boolean;
+    trackSeq: number;
+    cacheKey?: string;
+    queueIndex?: number;
+    fadeDurationMs?: number;
+    variantId?: string;
+    audioTrackIndex?: number;
+    resolvedAtMs?: number;
+    songId?: string;
+    hash?: string;
+    albumId?: string;
+    mixSongId?: number;
+  }): Promise<void>;
+  syncUpcomingTracks(options: { tracks: UpcomingNativeTrack[]; expectedSeq?: number }): Promise<void>;
+  syncNativePlaybackContext(options: NativePlaybackContextPayload): Promise<void>;
+  syncFullQueueCatalog(options: { tracks: NativeCatalogTrackPayload[]; currentIndex: number; excludedFmWorks?: string[] }): Promise<void>;
+  syncCarBrowseCollections(options: {
+    favorites: NativeCatalogTrackPayload[];
+    localTracks: NativeCatalogTrackPayload[];
+  }): Promise<void>;
+  drainNativeAppendedFmTracks(): Promise<{ tracks: NativeCatalogTrackPayload[] }>;
+  prepareNext(options: {
+    url: string;
+    headers?: Record<string, string>;
+    metadata: PlayerTrackMetadata;
+    cacheKey?: string;
+    queueIndex?: number;
+  }): Promise<void>;
+  clearNext(): Promise<void>;
+  play(): Promise<void>;
+  pause(options?: { smooth?: boolean }): Promise<void>;
+  fadeOutAndPause(options: { durationMs?: number }): Promise<void>;
+  setSleepTimer(options: { mode: string; durationMs: number }): Promise<void>;
+  clearSleepTimer(): Promise<void>;
+  getSleepTimerState(): Promise<{ mode: string; remainingMs: number }>;
+  stop(): Promise<void>;
+  seek(options: { positionMs: number }): Promise<void>;
+  setVolume(options: { volume: number }): Promise<void>;
+  setSpeed(options: { speed: number }): Promise<void>;
+  setRepeatOne(options: { enabled: boolean }): Promise<void>;
+  setFavoriteState(options: { favorite: boolean }): Promise<void>;
+  setPlayModeState(options: { mode: string }): Promise<void>;
+  setLiveLyric(options: { line: string }): Promise<void>;
+  setNativeLiveLyricSyncEnabled(options: { enabled: boolean }): Promise<void>;
+  setDesktopLyricsLines(options: { current: string; next: string; translation?: string }): Promise<void>;
+  setDesktopLyricsTimeline(options: {
+    lines: Array<{
+      startMs: number;
+      endMs?: number;
+      text: string;
+      translation?: string;
+      phonetic?: string;
+      words?: Array<{ startMs: number; endMs: number; text: string }>;
+    }>;
+    offsetMs?: number;
+    showTranslation?: boolean;
+  }): Promise<void>;
+  setEqPreset(options: { preset: EqPresetId }): Promise<void>;
+  setEqBands(options: { bands: number[] }): Promise<void>;
+  applySpatialEffect(options: {
+    id: string;
+    name: string;
+    source: string;
+    url?: string;
+    urls?: string[];
+    wetMix?: number;
+  }): Promise<{ ok: boolean; id?: string; name?: string; error?: string }>;
+  setSpatialEffectWetMix(options: { wetMix: number }): Promise<void>;
+  clearSpatialEffect(): Promise<void>;
+  listLocalSpatialEffects(): Promise<{ items: LocalSpatialEffectItem[] }>;
+  deleteLocalSpatialEffect(options: { id: string }): Promise<{ ok: boolean }>;
+  importLocalSpatialEffect(): Promise<ImportedSpatialEffectResult>;
+  setOutputGainDb(options: { gainDb: number }): Promise<void>;
+  setVocalRemovalConfig(options: VocalRemovalConfigPayload): Promise<void>;
+  getTrackVariantStatus(): Promise<TrackVariantStatus>;
+  swapTrackVariantStream(options: {
+    url: string;
+    headers?: Record<string, string>;
+    variantId: string;
+    audioTrackIndex?: number;
+  }): Promise<{ ok: boolean; error?: string }>;
+  selectVariantAudioTrack(options: { audioTrackIndex: number; variantId?: string }): Promise<{ ok: boolean }>;
+  restoreOriginalTrackStream(): Promise<{ ok: boolean }>;
+  setTransitionConfig(options: TransitionConfigPayload): Promise<void>;
+  setTransitionFadeMs(options: { fadeMs: number }): Promise<void>;
+  setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent>;
+  getLoudnessStats(): Promise<LoudnessStatsEvent>;
+  getAudioSpec(): Promise<AudioStreamSpecEvent | null>;
+  getTrackAcousticProfile(options?: { trackKey?: string }): Promise<TrackAcousticProfileResult>;
+  setVolumeLeveling(options: { enabled: boolean }): Promise<void>;
+  updateMetadata(options: PlayerTrackMetadata): Promise<void>;
+  getAudioCacheStats(): Promise<AudioCacheStats>;
+  setAudioCacheMaxMb(options: { maxMb: number }): Promise<AudioCacheStats>;
+  isTrackCached(options: { cacheKey: string }): Promise<{ cached: boolean }>;
+  removeCachedTrack(options: { cacheKey: string }): Promise<{ removed: boolean }>;
+  clearAudioCache(): Promise<{ cleared: boolean }>;
+  getState(): Promise<PlayerStateSnapshot>;
+  getResumePoint(): Promise<ResumePoint>;
+  getPlaybackDiagnostics(): Promise<PlaybackDiagnosticsReport>;
+  clearPlaybackDiagnostics(): Promise<{ cleared: boolean }>;
+  addListener(eventName: 'timeUpdate', listener: (ev: PlayerTimeEvent) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'stateChange', listener: (ev: PlayerStateEvent) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'playerError', listener: (ev: PlayerErrorEvent) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'mediaCommand', listener: (ev: MediaCommandEvent) => void): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'trackAutoAdvanced',
+    listener: (ev: TrackAutoAdvancedEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioSpec',
+    listener: (ev: AudioStreamSpecEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'playbackRecovery',
+    listener: (ev: PlaybackRecoveryEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'loudnessStats',
+    listener: (ev: LoudnessStatsEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'sleepTimerEnded',
+    listener: (ev: { mode: string }) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+const EchoPlayerNative = registerPlugin<EchoPlayerPluginInterface>('EchoPlayer');
+
+// Lightweight HTMLAudio fallback for browser preview & tests
+class WebAudioFallback {
+  private audio: HTMLAudioElement | null = typeof Audio !== 'undefined' ? new Audio() : null;
+  private trackSeq = 0;
+  private timeTimer: ReturnType<typeof setInterval> | null = null;
+  private listeners = {
+    timeUpdate: new Set<(ev: PlayerTimeEvent) => void>(),
+    stateChange: new Set<(ev: PlayerStateEvent) => void>(),
+    playerError: new Set<(ev: PlayerErrorEvent) => void>(),
+    mediaCommand: new Set<(ev: MediaCommandEvent) => void>(),
+  };
+
+  constructor() {
+    if (!this.audio) return;
+    this.audio.preload = 'auto';
+    this.audio.addEventListener('play', () => this.emitState(false));
+    this.audio.addEventListener('pause', () => this.emitState(false));
+    this.audio.addEventListener('waiting', () => this.emitState(false));
+    this.audio.addEventListener('playing', () => this.emitState(false));
+    this.audio.addEventListener('ended', () => {
+      if (this.audio?.loop) return;
+      this.emitState(true);
+    });
+    this.audio.addEventListener('error', () => {
+      const ev: PlayerErrorEvent = {
+        code: 'WEB_AUDIO_ERROR',
+        message: this.audio?.error?.message || '音频加载失败',
+        trackSeq: this.trackSeq,
+      };
+      this.listeners.playerError.forEach((fn) => fn(ev));
+    });
+    this.timeTimer = setInterval(() => {
+      if (!this.audio || this.audio.paused) return;
+      this.emitTime();
+    }, 250);
+  }
+
+  private emitTime() {
+    if (!this.audio) return;
+    const ev: PlayerTimeEvent = {
+      currentTimeMs: Math.round((this.audio.currentTime || 0) * 1000),
+      durationMs: Math.round((Number.isFinite(this.audio.duration) ? this.audio.duration : 0) * 1000),
+      isPlaying: !this.audio.paused,
+      trackSeq: this.trackSeq,
+      sampledAt: Date.now(),
+      energy: !this.audio.paused ? 0.36 : 0,
+    };
+    this.listeners.timeUpdate.forEach((fn) => fn(ev));
+  }
+
+  private emitState(ended: boolean) {
+    if (!this.audio) return;
+    const ev: PlayerStateEvent = {
+      isPlaying: !this.audio.paused && !ended,
+      isBuffering: this.audio.readyState < 3 && !this.audio.paused,
+      ended,
+      trackSeq: this.trackSeq,
+    };
+    this.listeners.stateChange.forEach((fn) => fn(ev));
+  }
+
+  async load(options: {
+    url: string;
+    metadata: PlayerTrackMetadata;
+    autoPlay?: boolean;
+    trackSeq: number;
+    startPositionMs?: number;
+  }) {
+    this.trackSeq = options.trackSeq;
+    if (!this.audio) return;
+    this.audio.src = options.url;
+    this.audio.load();
+    if (options.startPositionMs && options.startPositionMs > 0) {
+      try {
+        this.audio.currentTime = options.startPositionMs / 1000;
+      } catch {
+        // fallback once metadata loads
+      }
+    }
+    this.updateMediaSession(options.metadata);
+    if (options.autoPlay !== false) {
+      await this.audio.play().catch(() => {});
+    }
+  }
+
+  private updateMediaSession(meta: PlayerTrackMetadata) {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: meta.title,
+        artist: meta.artist,
+        album: meta.album,
+        artwork: meta.coverUrl ? [{ src: meta.coverUrl, sizes: '512x512', type: 'image/jpeg' }] : [],
+      });
+      navigator.mediaSession.setActionHandler('play', () =>
+        this.listeners.mediaCommand.forEach((fn) => fn({ command: 'play' })),
+      );
+      navigator.mediaSession.setActionHandler('pause', () =>
+        this.listeners.mediaCommand.forEach((fn) => fn({ command: 'pause' })),
+      );
+      navigator.mediaSession.setActionHandler('nexttrack', () =>
+        this.listeners.mediaCommand.forEach((fn) => fn({ command: 'next' })),
+      );
+      navigator.mediaSession.setActionHandler('previoustrack', () =>
+        this.listeners.mediaCommand.forEach((fn) => fn({ command: 'previous' })),
+      );
+    } catch {
+      // ignore unsupported mediaSession
+    }
+  }
+
+  async play() {
+    await this.audio?.play().catch(() => {});
+  }
+
+  async pause() {
+    this.audio?.pause();
+  }
+
+  async fadeOutAndPause(durationMs = 3000) {
+    if (!this.audio) return;
+    const startVol = this.audio.volume;
+    const steps = 12;
+    const interval = Math.max(20, Math.round(durationMs / steps));
+    for (let i = 1; i <= steps; i += 1) {
+      await new Promise((r) => setTimeout(r, interval));
+      if (!this.audio) return;
+      this.audio.volume = Math.max(0, startVol * (1 - i / steps));
+    }
+    this.audio.pause();
+    this.audio.volume = startVol;
+  }
+
+  async stop() {
+    if (!this.audio) return;
+    this.audio.pause();
+    this.audio.currentTime = 0;
+  }
+
+  async seek(positionMs: number) {
+    if (!this.audio) return;
+    this.audio.currentTime = Math.max(0, positionMs / 1000);
+    this.emitTime();
+  }
+
+  async setVolume(volume: number) {
+    if (!this.audio) return;
+    this.audio.volume = Math.max(0, Math.min(1, volume));
+  }
+
+  async setSpeed(speed: number) {
+    if (!this.audio) return;
+    this.audio.playbackRate = Math.max(0.5, Math.min(2.0, speed));
+  }
+
+  async setRepeatOne(enabled: boolean) {
+    if (!this.audio) return;
+    this.audio.loop = enabled;
+  }
+
+  async updateMetadata(meta: PlayerTrackMetadata) {
+    this.updateMediaSession(meta);
+  }
+
+  async getState(): Promise<PlayerStateSnapshot> {
+    return {
+      isPlaying: Boolean(this.audio && !this.audio.paused),
+      isBuffering: false,
+      currentTimeMs: Math.round((this.audio?.currentTime || 0) * 1000),
+      durationMs: Math.round((Number.isFinite(this.audio?.duration) ? this.audio!.duration : 0) * 1000),
+      volume: this.audio?.volume ?? 1,
+      speed: this.audio?.playbackRate ?? 1,
+      repeatOne: Boolean(this.audio?.loop),
+      trackSeq: this.trackSeq,
+    };
+  }
+
+  on<K extends keyof WebAudioFallback['listeners']>(
+    event: K,
+    cb: WebAudioFallback['listeners'][K] extends Set<infer T> ? T : never,
+  ): () => void {
+    const set = this.listeners[event] as Set<unknown>;
+    set.add(cb);
+    return () => set.delete(cb);
+  }
+}
+
+let webFallback: WebAudioFallback | null = null;
+function getWebFallback() {
+  if (!webFallback) webFallback = new WebAudioFallback();
+  return webFallback;
+}
+
+function withBridgeTimeout<T>(promise: Promise<T>, timeoutMs: number, errorMessage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return Promise.race<T>([
+    promise,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(errorMessage)), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
+let lastDesktopTransitionMode: TransitionConfigPayload['mode'] = 'rhythm';
+let lastDesktopTargetLufs = -11;
+
+export const echoPlayer = {
+  async readSpectrum(): Promise<number[] | undefined> {
+    if (Capacitor.getPlatform() !== 'android') return;
+    const result = await EchoPlayerNative.readSpectrum().catch(() => undefined);
+    if (result?.bands?.length === 16) return result.bands.map(v => Math.min(1, Math.max(0, v / 255)));
+  },
+  async load(options: Parameters<EchoPlayerPluginInterface['load']>[0]) {
+    if (isDesktopRuntime()) {
+      return withBridgeTimeout(tauriPlayerBridge.load(options), 12000, '播放器加载超时，请重试');
+    }
+    if (Capacitor.isNativePlatform()) {
+      return withBridgeTimeout(EchoPlayerNative.load(options), 12000, '播放器加载超时，请重试');
+    }
+    return getWebFallback().load(options);
+  },
+  async syncUpcomingTracks(tracks: UpcomingNativeTrack[], expectedSeq?: number) {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.syncUpcomingTracks(tracks).catch(() => {});
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.syncUpcomingTracks({ tracks, expectedSeq }).catch(() => {});
+    }
+  },
+  async syncNativePlaybackContext(payload: NativePlaybackContextPayload) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.syncNativePlaybackContext(payload).catch(() => {});
+    }
+  },
+  async syncFullQueueCatalog(tracks: NativeCatalogTrackPayload[], currentIndex: number, excludedFmWorks?: string[]) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.syncFullQueueCatalog({ tracks, currentIndex, excludedFmWorks }).catch(() => {});
+    }
+  },
+  async syncCarBrowseCollections(
+    favorites: NativeCatalogTrackPayload[],
+    localTracks: NativeCatalogTrackPayload[],
+  ) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.syncCarBrowseCollections({ favorites, localTracks }).catch(() => {});
+    }
+  },
+  async drainNativeAppendedFmTracks(): Promise<NativeCatalogTrackPayload[]> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.drainNativeAppendedFmTracks().catch(() => ({ tracks: [] }));
+      return Array.isArray(res?.tracks) ? res.tracks : [];
+    }
+    return [];
+  },
+  async prepareNext(options: Parameters<EchoPlayerPluginInterface['prepareNext']>[0]) {
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.prepareNext(options);
+  },
+  async clearNext() {
+    if (isDesktopRuntime()) return tauriPlayerBridge.clearNext().catch(() => {});
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.clearNext();
+  },
+  async play() {
+    if (isDesktopRuntime()) return tauriPlayerBridge.play();
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.play();
+    return getWebFallback().play();
+  },
+  async pause(smooth = false) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.pause();
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.pause({ smooth });
+    return getWebFallback().pause();
+  },
+  async fadeOutAndPause(durationMs = 3000) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.fadeOutAndPause(durationMs);
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.fadeOutAndPause({ durationMs });
+    return getWebFallback().fadeOutAndPause(durationMs);
+  },
+  async setSleepTimer(mode: 'off' | 'track' | 'countdown', durationMs = 0) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setSleepTimer({ mode, durationMs }).catch(() => {});
+    }
+  },
+  async clearSleepTimer() {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.clearSleepTimer().catch(() => {});
+    }
+  },
+  async getSleepTimerState(): Promise<{ mode: string; remainingMs: number }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getSleepTimerState().catch(() => ({ mode: 'off', remainingMs: 0 }));
+    }
+    return { mode: 'off', remainingMs: 0 };
+  },
+  async stop() {
+    if (isDesktopRuntime()) return tauriPlayerBridge.stop();
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.stop();
+    return getWebFallback().stop();
+  },
+  async seek(positionMs: number) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.seek(positionMs);
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.seek({ positionMs });
+    return getWebFallback().seek(positionMs);
+  },
+  async setVolume(volume: number) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.setVolume(volume);
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVolume({ volume });
+    return getWebFallback().setVolume(volume);
+  },
+  async setSpeed(speed: number) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.setSpeed(speed);
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setSpeed({ speed });
+    return getWebFallback().setSpeed(speed);
+  },
+  async setRepeatOne(enabled: boolean) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.setRepeatOne(enabled);
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setRepeatOne({ enabled });
+    return getWebFallback().setRepeatOne(enabled);
+  },
+  async setFavoriteState(favorite: boolean) {
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setFavoriteState({ favorite }).catch(() => {});
+  },
+  async setPlayModeState(mode: string) {
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setPlayModeState({ mode }).catch(() => {});
+  },
+  async setLiveLyric(line: string) {
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setLiveLyric({ line }).catch(() => {});
+  },
+  async setNativeLiveLyricSyncEnabled(enabled: boolean) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setNativeLiveLyricSyncEnabled({ enabled: Boolean(enabled) }).catch(() => {});
+    }
+  },
+  async setDesktopLyricsLines(current: string, next: string, translation = '') {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setDesktopLyricsLines({ current, next, translation }).catch(() => {});
+    }
+  },
+  async setDesktopLyricsTimeline(
+    lines: Array<{
+      startMs: number;
+      endMs?: number;
+      text: string;
+      translation?: string;
+      phonetic?: string;
+      words?: Array<{ startMs: number; endMs: number; text: string }>;
+    }>,
+    offsetMs = 0,
+    showTranslation = true,
+  ) {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setDesktopLyricsTimeline({ lines, offsetMs, showTranslation }).catch(() => {});
+    }
+  },
+  async setEqPreset(preset: EqPresetId) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.setEqPreset(preset).catch(() => {});
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setEqPreset({ preset }).catch(() => {});
+  },
+  async setEqBands(bands: number[]) {
+    const clean = Array.from({ length: EQ_BAND_FREQUENCIES.length }, (_, idx) => {
+      const val = Number(bands?.[idx] ?? 0);
+      if (!Number.isFinite(val)) return 0;
+      return Math.max(-12, Math.min(12, Math.round(val * 10) / 10));
+    });
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setEqBands(clean).catch(() => {});
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setEqBands({ bands: clean }).catch(() => {});
+    }
+  },
+  async applySpatialEffect(options: {
+    id: string;
+    name: string;
+    source: 'artist' | 'headphone' | 'market' | 'local';
+    url?: string;
+    urls?: string[];
+    wetMix?: number;
+  }): Promise<{ ok: boolean; id?: string; name?: string; error?: string }> {
+    const wetMix = Math.max(0, Math.min(1, Number(options.wetMix ?? 1)));
+    if (isDesktopRuntime()) {
+      const candidates = [
+        ...(options.url ? [options.url] : []),
+        ...(Array.isArray(options.urls) ? options.urls : []),
+        ...(options.source === 'local' ? [options.id] : []),
+      ].filter(Boolean);
+      let lastErr = '空间音效脉冲地址不可用';
+      for (const candidate of candidates) {
+        try {
+          const res = await withBridgeTimeout(
+            tauriPlayerBridge.applySpatialEffect({
+              id: options.id,
+              name: options.name,
+              urlOrPath: candidate,
+              wetMix,
+            }),
+            22000,
+            '空间音效脉冲加载超时，请检查网络后重试',
+          );
+          if (res?.ok) {
+            return { ok: true, id: res.activeId || options.id, name: res.activeName || options.name };
+          }
+        } catch (err: any) {
+          lastErr = err?.message || String(err || lastErr);
+        }
+      }
+      return { ok: false, error: lastErr };
+    }
+    if (Capacitor.isNativePlatform()) {
+      return withBridgeTimeout(
+        EchoPlayerNative.applySpatialEffect({ ...options, wetMix }),
+        22000,
+        '空间音效加载超时，请检查网络后重试',
+      ).catch((err: any) => ({
+        ok: false,
+        error: err?.message || '空间音效加载失败',
+      }));
+    }
+    return { ok: true, id: options.id, name: options.name };
+  },
+  async setSpatialEffectWetMix(wetMix: number) {
+    const clean = Math.max(0, Math.min(1, Number(wetMix ?? 1)));
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setSpatialWetMix(clean).catch(() => {});
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setSpatialEffectWetMix({ wetMix: clean }).catch(() => {});
+    }
+  },
+  async clearSpatialEffect() {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.clearSpatialEffect().catch(() => {});
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.clearSpatialEffect().catch(() => {});
+    }
+  },
+  async listLocalSpatialEffects(): Promise<LocalSpatialEffectItem[]> {
+    if (isDesktopRuntime()) {
+      const items = await tauriPlayerBridge.listLocalSpatialEffects().catch(() => []);
+      return items.map((it) => ({
+        id: it.id,
+        name: it.name,
+        source: 'local',
+        sizeBytes: it.sizeBytes,
+        addedAt: Date.now(),
+      }));
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.listLocalSpatialEffects().catch(() => ({ items: [] }));
+      return Array.isArray(res?.items) ? res.items : [];
+    }
+    return [];
+  },
+  async deleteLocalSpatialEffect(id: string): Promise<boolean> {
+    if (!id) return false;
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.deleteLocalSpatialEffect(id).catch(() => false);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.deleteLocalSpatialEffect({ id }).catch(() => ({ ok: false }));
+      return Boolean(res?.ok);
+    }
+    return true;
+  },
+  async importLocalSpatialEffect(): Promise<ImportedSpatialEffectResult> {
+    if (isDesktopRuntime()) {
+      try {
+        const entry = await tauriPlayerBridge.importLocalSpatialEffect();
+        if (!entry) {
+          return { ok: false, cancelled: true };
+        }
+        return {
+          ok: true,
+          cancelled: false,
+          id: entry.id,
+          name: entry.name,
+          source: 'local',
+          sizeBytes: entry.sizeBytes,
+          addedAt: Date.now(),
+        };
+      } catch (err: any) {
+        return {
+          ok: false,
+          cancelled: false,
+          error: err?.message || '导入 .irs/.wav 脉冲文件失败',
+        };
+      }
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.importLocalSpatialEffect().catch((err: any) => ({
+        ok: false,
+        cancelled: false,
+        error: err?.message || '导入失败',
+      }));
+    }
+    return { ok: false, cancelled: false, error: '当前环境不支持本地导入 .irs/.wav 脉冲文件' };
+  },
+  async setVocalRemovalConfig(options: VocalRemovalConfigPayload) {
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVocalRemovalConfig(options).catch(() => {});
+  },
+  async crossfadeToTrack(options: Parameters<EchoPlayerPluginInterface['crossfadeToTrack']>[0]) {
+    if (isDesktopRuntime()) {
+      return withBridgeTimeout(tauriPlayerBridge.crossfadeLoad(options), 12000, '切换曲目超时，请重试');
+    }
+    if (Capacitor.isNativePlatform()) {
+      return withBridgeTimeout(EchoPlayerNative.crossfadeToTrack(options), 12000, '切换曲目超时，请重试');
+    }
+    return getWebFallback().load(options);
+  },
+  async setTransitionConfig(options: TransitionConfigPayload) {
+    lastDesktopTransitionMode = options.mode || lastDesktopTransitionMode;
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setTransitionConfig(options.mode, options.durationMs).catch(() => {});
+    }
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setTransitionConfig(options).catch(() => {});
+  },
+  async setTransitionFadeMs(fadeMs: number) {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setTransitionConfig(lastDesktopTransitionMode, fadeMs).catch(() => {});
+    }
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setTransitionFadeMs({ fadeMs }).catch(() => {});
+  },
+  async setLoudnessConfig(options: { enabled: boolean; targetLufs: number }): Promise<LoudnessStatsEvent> {
+    if (Number.isFinite(options.targetLufs)) {
+      lastDesktopTargetLufs = options.targetLufs;
+    }
+    if (isDesktopRuntime()) {
+      await tauriPlayerBridge.setLoudnessConfig(options.enabled, options.targetLufs).catch(() => {});
+      const st = await tauriPlayerBridge.getLoudnessStats().catch(() => ({
+        enabled: options.enabled,
+        targetLufs: options.targetLufs,
+        measuredLufs: options.targetLufs,
+        appliedGainDb: 0,
+      }));
+      return {
+        measuredLufs: st.measuredLufs,
+        targetLufs: st.targetLufs,
+        appliedGainDb: st.appliedGainDb,
+        integratedLufs: st.measuredLufs,
+        levelingEnabled: st.enabled,
+      };
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setLoudnessConfig(options).catch(() => ({
+        measuredLufs: options.targetLufs,
+        targetLufs: options.targetLufs,
+        appliedGainDb: 0,
+        integratedLufs: -70,
+        levelingEnabled: options.enabled,
+      }));
+    }
+    return {
+      measuredLufs: options.targetLufs,
+      targetLufs: options.targetLufs,
+      appliedGainDb: 0,
+      integratedLufs: -70,
+      levelingEnabled: options.enabled,
+    };
+  },
+  async getLoudnessStats(): Promise<LoudnessStatsEvent> {
+    if (isDesktopRuntime()) {
+      const st = await tauriPlayerBridge.getLoudnessStats().catch(() => ({
+        enabled: false,
+        targetLufs: -14,
+        measuredLufs: -14,
+        appliedGainDb: 0,
+      }));
+      return {
+        measuredLufs: st.measuredLufs,
+        targetLufs: st.targetLufs,
+        appliedGainDb: st.appliedGainDb,
+        integratedLufs: st.measuredLufs,
+        levelingEnabled: st.enabled,
+      };
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getLoudnessStats().catch(() => ({
+        measuredLufs: -14,
+        targetLufs: -14,
+        appliedGainDb: 0,
+        integratedLufs: -70,
+        levelingEnabled: false,
+      }));
+    }
+    return {
+      measuredLufs: -14,
+      targetLufs: -14,
+      appliedGainDb: 0,
+      integratedLufs: -70,
+      levelingEnabled: false,
+    };
+  },
+  async setVolumeLeveling(enabled: boolean) {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setLoudnessConfig(enabled, lastDesktopTargetLufs).catch(() => {});
+    }
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.setVolumeLeveling({ enabled }).catch(() => {});
+  },
+  async getAudioSpec(): Promise<AudioStreamSpecEvent | null> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.getAudioSpec().catch(() => null);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.getAudioSpec().catch(() => null);
+      return res && res.codec ? res : null;
+    }
+    return null;
+  },
+  async updateMetadata(metadata: PlayerTrackMetadata) {
+    if (isDesktopRuntime()) return tauriPlayerBridge.updateMetadata(metadata).catch(() => {});
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.updateMetadata(metadata);
+    return getWebFallback().updateMetadata(metadata);
+  },
+  async getAudioCacheStats(): Promise<AudioCacheStats> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.getAudioCacheStats().catch(() => ({
+        usedBytes: 0,
+        maxBytes: 2048 * 1024 * 1024,
+        maxMb: 2048,
+      }));
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getAudioCacheStats().catch(() => ({
+        usedBytes: 0,
+        maxBytes: 2048 * 1024 * 1024,
+        maxMb: 2048,
+      }));
+    }
+    return { usedBytes: 0, maxBytes: 2048 * 1024 * 1024, maxMb: 2048 };
+  },
+  async setAudioCacheMaxMb(maxMb: number): Promise<AudioCacheStats> {
+    const clean = maxMb === 0 || maxMb === 500 || maxMb === 1024 || maxMb === 2048 || maxMb === 4096 ? maxMb : 2048;
+    const maxBytes = clean <= 0 ? 0 : clean * 1024 * 1024;
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setAudioCacheMaxMb(clean).catch(() => ({
+        usedBytes: 0,
+        maxBytes,
+        maxMb: clean,
+      }));
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setAudioCacheMaxMb({ maxMb: clean }).catch(() => ({
+        usedBytes: 0,
+        maxBytes,
+        maxMb: clean,
+      }));
+    }
+    return { usedBytes: 0, maxBytes, maxMb: clean };
+  },
+  async isTrackCached(cacheKey: string): Promise<boolean> {
+    if (!cacheKey) return false;
+    if (isDesktopRuntime()) {
+      const res = await tauriPlayerBridge.isTrackCached(cacheKey).catch(() => ({ cached: false }));
+      return Boolean(res?.cached);
+    }
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoPlayerNative.isTrackCached({ cacheKey }).catch(() => ({ cached: false }));
+    return Boolean(res?.cached);
+  },
+  async removeCachedTrack(cacheKey: string): Promise<boolean> {
+    if (!cacheKey) return false;
+    if (isDesktopRuntime()) {
+      const res = await tauriPlayerBridge.removeCachedTrack(cacheKey).catch(() => ({ removed: false }));
+      return Boolean(res?.removed);
+    }
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoPlayerNative.removeCachedTrack({ cacheKey }).catch(() => ({ removed: false }));
+    return Boolean(res?.removed);
+  },
+  async clearAudioCache(): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriPlayerBridge.clearAudioCache().catch(() => ({ cleared: false }));
+      return Boolean(res?.cleared);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.clearAudioCache().catch(() => ({ cleared: false }));
+      return Boolean(res?.cleared);
+    }
+    return true;
+  },
+  async listAudioOutputDevices(): Promise<DesktopAudioOutputDevice[]> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.listAudioDevices().catch(() => []);
+    }
+    return [];
+  },
+  async setAudioOutputDevice(deviceId: string): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriPlayerBridge.setAudioDevice(deviceId).catch(() => ({ ok: false }));
+      return Boolean(res?.ok);
+    }
+    return false;
+  },
+  async getState(): Promise<PlayerStateSnapshot> {
+    if (isDesktopRuntime()) return tauriPlayerBridge.getState();
+    if (Capacitor.isNativePlatform()) return EchoPlayerNative.getState();
+    return getWebFallback().getState();
+  },
+  async getResumePoint(): Promise<ResumePoint | null> {
+    if (!Capacitor.isNativePlatform()) return null;
+    return EchoPlayerNative.getResumePoint().catch(() => null);
+  },
+  async getPlaybackDiagnostics(): Promise<PlaybackDiagnosticsReport> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getPlaybackDiagnostics().catch(() => ({
+        events: [],
+        processExits: [],
+        formattedText: '',
+        live: { isPlaying: false },
+      }));
+    }
+    return {
+      events: [],
+      processExits: [],
+      formattedText: '仅 Android 原生播放器支持记录后台保活诊断日志',
+      live: { isPlaying: false },
+    };
+  },
+  async clearPlaybackDiagnostics(): Promise<boolean> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoPlayerNative.clearPlaybackDiagnostics().catch(() => ({ cleared: false }));
+      return Boolean(res?.cleared);
+    }
+    return true;
+  },
+  async onTimeUpdate(cb: (ev: PlayerTimeEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onTimeUpdate(cb);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('timeUpdate', cb);
+      return () => void h.remove();
+    }
+    return getWebFallback().on('timeUpdate', cb);
+  },
+  async onStateChange(cb: (ev: PlayerStateEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onStateChange(cb);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('stateChange', cb);
+      return () => void h.remove();
+    }
+    return getWebFallback().on('stateChange', cb);
+  },
+  async onError(cb: (ev: PlayerErrorEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onError(cb);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('playerError', cb);
+      return () => void h.remove();
+    }
+    return getWebFallback().on('playerError', cb);
+  },
+  async onMediaCommand(cb: (ev: MediaCommandEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onMediaCommand(cb);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('mediaCommand', cb);
+      return () => void h.remove();
+    }
+    return getWebFallback().on('mediaCommand', cb);
+  },
+  async onTrackAutoAdvanced(cb: (ev: TrackAutoAdvancedEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onTrackAutoAdvanced(cb);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('trackAutoAdvanced', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+  async onPlaybackRecovery(cb: (ev: PlaybackRecoveryEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onPlaybackRecovery(cb);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('playbackRecovery', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+  async onLoudnessStats(cb: (ev: LoudnessStatsEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onLoudnessStats(cb);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('loudnessStats', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+  async onSleepTimerEnded(cb: (ev: { mode: string }) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('sleepTimerEnded', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+  async onAudioSpec(cb: (ev: AudioStreamSpecEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onAudioSpec(cb);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoPlayerNative.addListener('audioSpec', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+  async onOutputDeviceChanged(cb: (ev: OutputDeviceChangedEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.onOutputDeviceChanged(cb);
+    }
+    return () => {};
+  },
+  async setOutputGainDb(gainDb: number) {
+    if (isDesktopRuntime()) {
+      return tauriPlayerBridge.setOutputGainDb(gainDb).catch(() => {});
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.setOutputGainDb({ gainDb }).catch(() => {});
+    }
+  },
+  async getTrackAcousticProfile(options?: { trackKey?: string }): Promise<TrackAcousticProfileResult> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getTrackAcousticProfile(options || {}).catch(() => ({ found: false }));
+    }
+    return { found: false };
+  },
+  async getTrackVariantStatus(): Promise<TrackVariantStatus> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoPlayerNative.getTrackVariantStatus().catch(() => ({
+        activeVariantId: '',
+        isVariantActive: false,
+        audioTrackIndex: -1,
+        availableAudioTracks: 0,
+      }));
+    }
+    return {
+      activeVariantId: '',
+      isVariantActive: false,
+      audioTrackIndex: -1,
+      availableAudioTracks: 0,
+    };
+  },
+  async swapTrackVariantStream(options: {
+    url: string;
+    headers?: Record<string, string>;
+    variantId: string;
+    audioTrackIndex?: number;
+  }): Promise<{ ok: boolean; error?: string }> {
+    if (Capacitor.isNativePlatform()) {
+      return withBridgeTimeout(
+        EchoPlayerNative.swapTrackVariantStream(options),
+        12000,
+        '音轨切换超时，请检查网络后重试',
+      ).catch((err: any) => ({
+        ok: false,
+        error: err?.message || '音轨切换失败',
+      }));
+    }
+    return { ok: false, error: '当前预览环境暂不支持云端音轨热切' };
+  },
+  async selectVariantAudioTrack(options: { audioTrackIndex: number; variantId?: string }): Promise<boolean> {
+    if (Capacitor.isNativePlatform()) {
+      const r = await withBridgeTimeout(
+        EchoPlayerNative.selectVariantAudioTrack(options),
+        8000,
+        '音轨选择超时',
+      ).catch(() => ({ ok: false }));
+      return Boolean(r?.ok);
+    }
+    return false;
+  },
+  async restoreOriginalTrackStream(): Promise<boolean> {
+    if (Capacitor.isNativePlatform()) {
+      const r = await withBridgeTimeout(
+        EchoPlayerNative.restoreOriginalTrackStream(),
+        10000,
+        '恢复原声超时',
+      ).catch(() => ({ ok: false }));
+      return Boolean(r?.ok);
+    }
+    return false;
+  },
+};

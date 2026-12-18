@@ -1,52 +1,45 @@
 # 听屿
 
-Android、iOS、macOS 共用的多目录音乐播放器。实现和验收分别对应 [PRD](PRD.md) 和 [复盘](REVIEW.md)。
+Android 端的音乐播放器，基于 [puretone（听屿 · MELUNE）](https://github.com/HaydenXue/puretone) 整套方案：Vue 3 前端 + Capacitor 7 WebView + Kotlin / Jetpack Media3 原生音频引擎。
 
-## 运行
+原 Flutter 工程（iOS / macOS）已移除，仓库现在只保留纯 Kotlin + Vue 的 puretone 栈。
 
-在工程根目录运行：
+## 目录
+
+```
+musicPlayer/
+├── vendor/puretone/       # puretone 源码（Vue 3 前端 src/ + Capacitor Android 工程 android/）
+├── docs/prd/              # Android v2 原型与设计稿
+├── design/app-icon/       # 应用图标源文件
+└── PRD-ANDROID-V2.md      # Android v2 方案与验收标准
+```
+
+## 运行与构建
 
 ```bash
-flutter pub get
-flutter run
+cd vendor/puretone
+pnpm install --frozen-lockfile  # 安装前端依赖
+pnpm dev              # 浏览器开发预览
+
+pnpm build && pnpm exec cap sync android               # 构建前端产物并同步到 Android
+cd android && ./gradlew :app:assembleDebug             # 打包 Debug APK
 ```
 
-Debug 构建在缺少 Key 时使用 Audius 的公开开发测试入口。正式使用 Audius 时，在构建中注入 Audius 的公开 API Key。可创建本机文件 `.tingyu.local.json`，内容如下：
+构建环境需要 Node.js 22+、pnpm 9+、JDK 21 和 Android SDK 36。
 
-```json
-{"AUDIUS_API_KEY":"填写公开 API Key"}
-```
+## 平台能力
 
-```bash
-flutter run --dart-define-from-file=.tingyu.local.json
-```
+Android 端原生层已接入各厂商系统的播放控件与歌词通道。vivo / iQOO OriginOS 的「原子随身听」通过 `com.vivo.musicwidgetmix.support.service` 与 Media3 `MediaLibraryService` 对接。
 
-## 曲目内容
+### vivo 原子随身听
 
-应用自有界面采用简体中文。曲名与艺人按原文显示，曲目详情展示来源提供的简介。抖音热歌的榜单与播放授权条件见 [曲库选型](PRD.md#抖音热歌的选曲与播放)。
+听屿在 OriginOS 上默认启用媒体会话和音源检查。原子岛和原子随身听的显示由系统的音源支持名单、开关和通知权限共同决定。安装包不会授予系统权限或写入受保护的支持名单。
 
-## 发现、续播和歌词
+- 在「我的」右上角打开「设置」，「一键操作」可直达后台保活、电池优化和应用详情，也可以添加控制中心快捷按钮。
+- 播放开始、断开电源或 USB 数据连接、亮屏以及原子随身听重新连接时，播放服务会尝试向 Android 重新同步曲目信息。
+- 开机解锁、应用更新、回到前台、开始播放或音源列表变化时会检查常用音源。仅在用户已授权、系统允许且能备份并核对现有列表时尝试追加听屿。失败后限制重试频率。
+- 在 X200 Pro mini、OriginOS 6、原子随身听 6.2.7.2 上实测，即使开启「修改系统设置」，系统仍可能拒绝修改常用音源。[Mac 工具](tools/使用说明.txt) 可检查系统支持名单、常用音源和实际播放状态。单独追加常用音源可能在覆盖安装后失效。
+- 本机测试保留了系统内置的 61 个应用，另外在本机支持名单中启用了听屿。覆盖安装和拔线后音源仍在，原有音源顺序不变。这份配置只在这台手机生效，不随 APK 安装。系统更新可能重置配置，更新后建议复查。
+- 若听屿已在列表中，但控制中心仍显示「未在播放」，点音乐卡片标题展开，点左下角音源图标，选「听屿」，再点一次播放。
 
-发现页提供「热门」「为你推荐」「接下来」。热门按近期榜单和语种热度穿插，推荐参考喜欢的艺人与曲风并补充探索曲目。「接下来」读取当前待播顺序。发现会话接近队尾时按目录继续加载，滤掉已入队和不喜欢的曲目。喜欢列表可单独播放。当前曲目点「不喜欢」会跳到下一首。
-
-首页点歌打开播放器，左右滑动切歌。点大封面打开歌词，点歌词页的小封面返回。歌词支持内嵌、授权在线和用户导入的 UTF-8 LRC/TXT。带时间戳的歌词可跟随和定位。调试包启用带日期的 Audius 榜单快照，在源暂不可用时补位，两周后自动失效。
-
-## 网络热歌配置
-
-网络热歌选集读取获授权的目录服务。当前工作区未配置生产服务。在本机构建参数中加入 `TINGYU_HOT_SONGS_URL`，值为选集 HTTPS 地址，例如 `https://catalog.example/hot-songs`。HIFIVE 的密钥和授权记录由服务端保管。
-
-- `GET /hot-songs` 返回 `{"data":{"updatedAt":"2026-12-05T12:00:00Z","tracks":[]}}`，曲目数组使用榜单顺序。对每首歌，服务端提供供应商录音 ID `id`、`title`、`artist`、`recordingVersion`，并填入 `recordingVerified` 和 `fullPlaybackAllowed`。ID 允许字母、数字、短横线和下划线。可选字段有 `genre`、`language`（曲目演唱语种，例如 `zh`、`en`、`ja`）、`durationSeconds`、`description`、`coverUrl`、`sourceUrl`。只有两项核验均为真的曲目进入发现。目录取得歌词展示许可时可返回 `lyricsDisplayAllowed: true` 和 `lyrics`（UTF-8 LRC 或纯文本）。
-- `GET /hot-songs/{id}/stream` 在每次点播时重新确认当前录音的地区与完整点播权限。允许时返回 `{"data":{"fullPlaybackAllowed":true,"url":"https://audio.example/short-lived.mp3"}}`，撤销或下架时返回相应状态。短效地址只用于当前播放请求。
-- 已启用目录的曲目与本地音乐一起合并。暂缺配置、目录为空或获取失败时，其他目录继续显示。接口为听屿客户端与自有服务之间的约定，正式接入需通过 [PRD 授权与录音验收](PRD.md#抖音热歌的选曲与播放)。
-
-## 验证与构建
-
-```bash
-flutter analyze
-flutter test
-flutter build apk --debug --target-platform=android-arm64
-flutter build ios --no-codesign --dart-define-from-file=.tingyu.local.json
-flutter build macos --dart-define-from-file=.tingyu.local.json
-```
-
-Android 使用 Android SDK。Apple 两端需要完整 Xcode，iOS 真机安装还需 Apple 的设备签名配置。公开分发前按 PRD 补齐各端的真机验收。
+详见 [PRD-ANDROID-V2.md](PRD-ANDROID-V2.md)。

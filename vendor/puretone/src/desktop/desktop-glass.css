@@ -1,0 +1,1218 @@
+/* ============================================================================
+   MELUNE Desktop — True Apple macOS 26 Tahoe Liquid Glass Optical Material System
+   ============================================================================ */
+
+:root {
+  --dt-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
+  --dt-ui-scale: 1;
+
+  /* Strict Apple HIG Concentric Geometry Scale (R_outer = R_inner + Padding) */
+  --dt-radius-panel: 16px;
+  --dt-radius-card: 12px;
+  --dt-radius-control: 10px;
+  --dt-radius-pill: 9999px;
+
+  /* Unified Apple Music macOS × iOS 26 MELUNE Light Palette (3-Column 16px Rounded Islands) */
+  --dt-frame-bg: #eceff6;
+  --dt-frame-rim: rgba(15, 23, 42, 0.095);
+  --dt-panel-bg: rgba(255, 255, 255, 0.90);
+  --dt-panel-border: rgba(15, 23, 42, 0.068);
+  --dt-panel-shadow: 0 4px 18px rgba(15, 23, 42, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  --dt-window-bg: #eceff6;
+  --dt-canvas-bg: rgba(255, 255, 255, 0.90);
+  --dt-canvas-solid: #ffffff;
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.72);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.78);
+  --dt-dock-bg: var(--lg-capsule-bg, rgba(255, 255, 255, 0.88));
+  --dt-titlebar-bg: transparent;
+  --dt-hairline: var(--hairline, rgba(60, 60, 67, 0.095));
+  --dt-glass-sidebar-bg: var(--dt-sidebar-bg);
+  --dt-glass-inspector-bg: var(--dt-inspector-bg);
+  --dt-glass-dock-bg: var(--dt-dock-bg);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.70);
+  --dt-glass-card-hover: rgba(255, 255, 255, 0.92);
+  --dt-glass-popover-bg: rgba(255, 255, 255, 0.88);
+  --dt-glass-pill-bg: rgba(15, 23, 42, 0.052);
+  --dt-glass-border: rgba(15, 23, 42, 0.072);
+  --dt-glass-hairline: rgba(15, 23, 42, 0.065);
+  --dt-glass-specular: var(--lg-specular, inset 0 1px 0 rgba(255, 255, 255, 0.78), inset 0 0 0 0.5px rgba(255, 255, 255, 0.45));
+  --dt-glass-shadow: var(--pill-shadow, 0 14px 36px rgba(15, 23, 42, 0.11));
+  --dt-dock-shadow:
+    0 14px 38px rgba(15, 23, 42, 0.13),
+    0 2px 10px rgba(15, 23, 42, 0.06);
+  --dt-card-shadow:
+    0 6px 20px rgba(15, 23, 42, 0.065);
+  --dt-hover-row: rgba(15, 23, 42, 0.048);
+  --dt-selected-row: color-mix(in srgb, var(--accent) 12%, transparent);
+  --dt-ambient-opacity: 0.16;
+  --dt-scrollbar-thumb: rgba(15, 23, 42, 0.16);
+  --dt-scrollbar-thumb-hover: rgba(15, 23, 42, 0.34);
+}
+
+.dark {
+  /* Unified Apple Music macOS × iOS 26 MELUNE Dark Palette (3-Column 16px Rounded Islands) */
+  --dt-frame-bg: #07080b;
+  --dt-frame-rim: rgba(255, 255, 255, 0.09);
+  --dt-panel-bg: rgba(17, 19, 25, 0.86);
+  --dt-panel-border: rgba(255, 255, 255, 0.075);
+  --dt-panel-shadow: 0 8px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --dt-window-bg: #07080b;
+  --dt-canvas-bg: rgba(17, 19, 25, 0.86);
+  --dt-canvas-solid: #16171c;
+  --dt-sidebar-bg: rgba(20, 22, 30, 0.72);
+  --dt-inspector-bg: rgba(20, 22, 30, 0.76);
+  --dt-dock-bg: var(--lg-capsule-bg, rgba(24, 26, 34, 0.88));
+  --dt-titlebar-bg: transparent;
+  --dt-hairline: var(--hairline, rgba(255, 255, 255, 0.105));
+  --dt-glass-sidebar-bg: var(--dt-sidebar-bg);
+  --dt-glass-inspector-bg: var(--dt-inspector-bg);
+  --dt-glass-dock-bg: var(--dt-dock-bg);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.052);
+  --dt-glass-card-hover: rgba(255, 255, 255, 0.095);
+  --dt-glass-popover-bg: rgba(22, 24, 34, 0.88);
+  --dt-glass-pill-bg: rgba(255, 255, 255, 0.082);
+  --dt-glass-border: rgba(255, 255, 255, 0.105);
+  --dt-glass-hairline: rgba(255, 255, 255, 0.085);
+  --dt-glass-specular: var(--lg-specular, inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.06));
+  --dt-glass-shadow: var(--pill-shadow, 0 18px 46px rgba(0, 0, 0, 0.54));
+  --dt-dock-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.54),
+    0 4px 16px rgba(0, 0, 0, 0.30);
+  --dt-card-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.30);
+  --dt-hover-row: rgba(255, 255, 255, 0.068);
+  --dt-selected-row: color-mix(in srgb, var(--accent) 20%, transparent);
+  --dt-ambient-opacity: 0.24;
+  --dt-scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --dt-scrollbar-thumb-hover: rgba(255, 255, 255, 0.34);
+}
+
+body.is-desktop-mode {
+  font-family: var(--dt-font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ============================================================================
+   ZERO-GUTTER FLOATING GPU OVERLAY SCROLLBARS — ZERO WHITE EDGE ON WINDOWS WEBVIEW2!
+   Completely hides Chromium/WebView2's native layout-gutter scrollbar (width: 0,
+   scrollbar-width: none) so Windows never paints a translucent white right-edge strip
+   in either light or dark mode. Actual scrolling feedback is rendered by a fixed GPU
+   overlay pill managed by `useDesktopOverlayScrollbars.ts`.
+   ============================================================================ */
+body.is-desktop-mode,
+body.is-desktop-mode *,
+body.is-desktop-mode .am-scroll,
+.dt-scroll {
+  scrollbar-width: none !important;
+  scrollbar-gutter: auto !important;
+  -ms-overflow-style: none !important;
+}
+
+body.is-desktop-mode *::-webkit-scrollbar,
+body.is-desktop-mode .am-scroll::-webkit-scrollbar,
+.dt-scroll::-webkit-scrollbar,
+body.is-desktop-mode *::-webkit-scrollbar-track,
+body.is-desktop-mode *::-webkit-scrollbar-thumb,
+body.is-desktop-mode *::-webkit-scrollbar-corner,
+.dt-scroll::-webkit-scrollbar-track,
+.dt-scroll::-webkit-scrollbar-thumb,
+.dt-scroll::-webkit-scrollbar-corner {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+.dt-floating-scrollbar {
+  position: fixed;
+  z-index: 9998;
+  width: 10px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dt-floating-scrollbar.is-visible {
+  opacity: 1;
+}
+
+.dt-floating-scrollbar-thumb {
+  position: absolute;
+  right: 2px;
+  top: 0;
+  width: 4.5px;
+  border-radius: 9999px;
+  background-color: var(--dt-scrollbar-thumb);
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    width 140ms ease,
+    background-color 160ms ease;
+}
+
+.dt-floating-scrollbar:hover .dt-floating-scrollbar-thumb,
+.dt-floating-scrollbar.is-dragging .dt-floating-scrollbar-thumb {
+  width: 6.5px;
+  background-color: var(--dt-scrollbar-thumb-hover);
+}
+
+.dt-no-scrollbar {
+  scrollbar-width: none !important;
+}
+
+.dt-no-scrollbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* ============================================================================
+   SPOTIFY × APPLE MUSIC INSET ROUNDED CANVAS SURFACES
+   ============================================================================ */
+.dt-window-rim {
+  box-shadow: inset 0 0 0 1px var(--dt-frame-rim);
+}
+
+.dt-workspace-depth {
+  transition:
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center top;
+  will-change: transform, filter;
+}
+
+.dt-workspace-depth.is-stage-open {
+  transform: scale(0.972);
+  filter: brightness(0.76);
+  border-radius: var(--dt-radius-panel);
+  overflow: hidden;
+}
+
+.dt-floating-panel {
+  background: var(--dt-sidebar-bg);
+  border: 1px solid var(--dt-panel-border);
+  border-radius: var(--dt-radius-panel);
+  box-shadow: var(--dt-glass-specular), var(--dt-panel-shadow);
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
+}
+
+.dt-stage-surface,
+.dt-canvas-panel {
+  background: var(--dt-panel-bg);
+  border: 1px solid var(--dt-panel-border);
+  border-radius: var(--dt-radius-panel);
+  box-shadow: var(--dt-panel-shadow);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.85)) saturate(var(--lg-sat, 185%));
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.85)) saturate(var(--lg-sat, 185%));
+}
+
+.dt-inspector-panel {
+  background: var(--dt-inspector-bg);
+  border: 1px solid var(--dt-panel-border);
+  border-radius: var(--dt-radius-panel);
+  box-shadow: var(--dt-glass-specular), var(--dt-panel-shadow);
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
+}
+
+/* 4-Tier macOS 26 Tahoe Liquid Glass Preset Material Response */
+html[data-liquid-glass="off"] {
+  --lg-blur: 0px;
+  --lg-sat: 100%;
+  --dt-ambient-opacity: 0.03;
+  --dt-panel-bg: #ffffff;
+  --dt-canvas-bg: #ffffff;
+  --dt-sidebar-bg: #ffffff;
+  --dt-inspector-bg: #ffffff;
+  --dt-dock-bg: #ffffff;
+  --dt-glass-card-bg: #f6f7fb;
+}
+
+html.dark[data-liquid-glass="off"] {
+  --dt-panel-bg: #101114;
+  --dt-canvas-bg: #101114;
+  --dt-sidebar-bg: #14151b;
+  --dt-inspector-bg: #14151b;
+  --dt-dock-bg: #181a22;
+  --dt-glass-card-bg: #171922;
+}
+
+html[data-liquid-glass="frosted"] {
+  --lg-blur: 16px;
+  --lg-sat: 155%;
+  --dt-ambient-opacity: 0.14;
+  --dt-panel-bg: rgba(255, 255, 255, 0.94);
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.84);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.86);
+  --dt-dock-bg: rgba(255, 255, 255, 0.86);
+}
+
+html.dark[data-liquid-glass="frosted"] {
+  --dt-ambient-opacity: 0.20;
+  --dt-panel-bg: rgba(18, 20, 26, 0.92);
+  --dt-sidebar-bg: rgba(22, 24, 32, 0.84);
+  --dt-inspector-bg: rgba(22, 24, 32, 0.86);
+  --dt-dock-bg: rgba(26, 28, 38, 0.84);
+}
+
+html[data-liquid-glass="liquid"] {
+  --dt-ambient-opacity: 0.20;
+  --dt-panel-bg: rgba(255, 255, 255, 0.88);
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.70);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.74);
+  --dt-dock-bg: rgba(255, 255, 255, 0.74);
+}
+
+html.dark[data-liquid-glass="liquid"] {
+  --dt-ambient-opacity: 0.28;
+  --dt-panel-bg: rgba(17, 19, 25, 0.84);
+  --dt-sidebar-bg: rgba(20, 22, 31, 0.70);
+  --dt-inspector-bg: rgba(20, 22, 31, 0.74);
+  --dt-dock-bg: rgba(26, 29, 40, 0.72);
+}
+
+html[data-liquid-glass="crystal"] {
+  --lg-blur: 32px;
+  --lg-sat: 235%;
+  --dt-ambient-opacity: 0.28;
+  --dt-panel-bg: rgba(255, 255, 255, 0.76);
+  --dt-sidebar-bg: rgba(255, 255, 255, 0.56);
+  --dt-inspector-bg: rgba(255, 255, 255, 0.62);
+  --dt-dock-bg: rgba(255, 255, 255, 0.62);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.54);
+}
+
+html.dark[data-liquid-glass="crystal"] {
+  --dt-ambient-opacity: 0.38;
+  --dt-panel-bg: rgba(15, 17, 24, 0.72);
+  --dt-sidebar-bg: rgba(18, 20, 30, 0.56);
+  --dt-inspector-bg: rgba(18, 20, 30, 0.60);
+  --dt-dock-bg: rgba(24, 27, 40, 0.58);
+  --dt-glass-card-bg: rgba(255, 255, 255, 0.072);
+}
+
+/* Apple Music subtle dynamic top ambient wash inside rounded canvas views */
+.dt-ambient-top-glow {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 220px;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(
+    80% 100% at 18% 0%,
+    color-mix(in srgb, var(--accent) 13%, transparent) 0%,
+    transparent 74%
+  );
+  transition: background 520ms ease, opacity 400ms ease;
+}
+
+.dark .dt-ambient-top-glow {
+  background: radial-gradient(
+    82% 100% at 18% 0%,
+    color-mix(in srgb, var(--accent) 19%, transparent) 0%,
+    transparent 76%
+  );
+}
+
+/* EchoMusic gentle cover-tinted breathing aura behind active dock artwork */
+@keyframes dtDockAuraPulse {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.68;
+    transform: scale(1.08);
+  }
+}
+
+.dt-dock-cover-aura {
+  position: absolute;
+  inset: -4px;
+  border-radius: 12px;
+  background: radial-gradient(circle, var(--accent) 0%, transparent 72%);
+  filter: blur(10px);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 320ms ease;
+}
+
+.dt-dock-cover-aura.is-playing {
+  animation: dtDockAuraPulse 3.2s ease-in-out infinite;
+}
+
+.dt-card-lift {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 220ms ease;
+}
+
+.dt-card-lift:hover {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: var(--dt-card-shadow);
+}
+
+.dt-player-dock {
+  position: relative;
+  background: var(--dt-dock-bg);
+  border: 0.5px solid var(--dt-glass-border);
+  border-radius: 22px;
+  box-shadow: var(--lg-prism-rim, var(--dt-glass-specular)), var(--dt-dock-shadow);
+  -webkit-backdrop-filter: blur(max(var(--lg-blur-control, 24px), 22px)) saturate(var(--lg-sat, 195%));
+  backdrop-filter: blur(max(var(--lg-blur-control, 24px), 22px)) saturate(var(--lg-sat, 195%));
+  transition: background 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+}
+
+/* 0kzh/glisse True Optical Snell Refraction + RGB Dispersion on Desktop WebView2 (isolated from overflow popovers!) */
+.dt-player-dock[data-optical-lens="1"] {
+  background: transparent;
+  border-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--lg-refract-shadow, var(--dt-dock-shadow));
+}
+
+.dt-player-dock[data-optical-lens="1"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  background: var(--lg-refract-bg, var(--dt-dock-bg));
+  -webkit-backdrop-filter: var(--lg-refract-filter, url(#ml-glass-refract)) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03));
+  backdrop-filter: var(--lg-refract-filter, url(#ml-glass-refract)) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03));
+}
+
+.dt-player-dock[data-optical-lens="1"]::after {
+  content: "";
+  position: absolute;
+  inset: -0.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  background-image: var(--lg-rim-image, none);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+.dt-player-dock > * {
+  position: relative;
+  z-index: 1;
+}
+
+.dt-dock-bottom-veil {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 108px;
+  pointer-events: none;
+  z-index: 25;
+  opacity: var(--lg-refract-veil-opacity, 0.72);
+  background: linear-gradient(
+    to top,
+    var(--dt-canvas-solid) 0%,
+    color-mix(in srgb, var(--dt-canvas-solid) 72%, transparent) 48%,
+    transparent 100%
+  );
+  transition: opacity 280ms ease;
+}
+
+/* macOS 26 Tahoe Liquid Active Pill for Sidebar & Master-Detail Lists */
+.dt-nav-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 16%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 11%, transparent) 100%
+  );
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.36), 0 1px 4px rgba(15, 23, 42, 0.05);
+}
+
+.dark .dt-nav-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.04)) 0%,
+    color-mix(in srgb, var(--accent) 16%, transparent) 100%
+  );
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+
+.dt-popover {
+  background: var(--dt-glass-popover-bg);
+  border: 0.5px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular), var(--dt-glass-shadow);
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 195%));
+}
+
+.dt-liquid-card {
+  background: var(--dt-glass-card-bg);
+  border: 1px solid var(--dt-panel-border);
+  border-radius: var(--dt-radius-card);
+  transition:
+    background 180ms ease,
+    border-color 180ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-liquid-card-interactive:hover {
+  background: var(--dt-glass-card-hover);
+  transform: translate3d(0, -1px, 0);
+}
+
+.dt-liquid-pill {
+  background: var(--dt-glass-pill-bg);
+  border: 1px solid transparent;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.dt-liquid-pill:hover {
+  background: var(--dt-hover-row);
+  border-color: var(--dt-hairline);
+}
+
+.dt-seg-group {
+  background: var(--dt-glass-pill-bg);
+  border: 1px solid transparent;
+}
+
+.dt-seg-active {
+  background: var(--dt-canvas-solid);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+.dark .dt-seg-active {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+/* Unified Apple Music Quiet Ghost / Text Action Button */
+.dt-ghost-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.dt-ghost-btn:hover {
+  background: var(--dt-hover-row);
+  color: var(--text-primary);
+}
+
+.dt-ghost-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* Frameless Editorial Page Header */
+.dt-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--dt-hairline);
+}
+
+/* Living album-tinted mesh aurora refracting softly behind all floating Tahoe glass islands */
+.dt-ambient-layer {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: var(--dt-ambient-opacity);
+  transition: opacity 420ms ease, background 900ms ease;
+  background:
+    radial-gradient(58% 48% at 14% 4%, color-mix(in srgb, var(--fluid-1) 82%, var(--accent)) 0%, transparent 72%),
+    radial-gradient(52% 46% at 88% 8%, color-mix(in srgb, var(--fluid-2) 78%, var(--accent)) 0%, transparent 70%),
+    radial-gradient(48% 40% at 54% 98%, var(--fluid-4) 0%, transparent 74%),
+    radial-gradient(36% 32% at 6% 84%, color-mix(in srgb, var(--accent) 42%, transparent) 0%, transparent 72%);
+}
+
+.dt-ambient-layer.is-disabled {
+  opacity: 0;
+}
+
+/* TPDF micro-dither layer eliminates OLED/dark-mode concentric gradient banding */
+.dark .dt-ambient-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: var(--ml-tpdf-dither, none);
+  background-repeat: repeat;
+  background-size: 64px 64px;
+  opacity: 0.022;
+  mix-blend-mode: overlay;
+}
+
+/* ============================================================================
+   FULLSCREEN RESPONSIVE STAGE & ADAPTIVE COVER SHELVES (1080p / 2K / 4K)
+   ============================================================================ */
+.dt-content-stage,
+.dt-stage-container {
+  container-type: inline-size;
+  container-name: dtstage;
+}
+
+.dt-stage-container {
+  width: 100%;
+  max-width: 1440px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Apple Music macOS Editorial Typography & Minimal Gallery Tokens */
+.dt-apple-title {
+  font-size: 30px;
+  line-height: 1.16;
+  font-weight: 800;
+  letter-spacing: -0.028em;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.dt-apple-section-title {
+  font-size: 19px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.dt-hairline-divider {
+  border-color: var(--hairline);
+  border-bottom-width: 0.5px;
+}
+
+.dt-accent-btn {
+  background: var(--accent);
+  color: var(--accent-fg, #ffffff);
+}
+
+.dt-climax-band {
+  background: color-mix(in srgb, var(--accent) 44%, rgba(255, 255, 255, 0.35));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.dark .dt-climax-band {
+  background: color-mix(in srgb, var(--accent) 52%, rgba(255, 255, 255, 0.28));
+}
+
+.dt-glass-card {
+  background: var(--dt-glass-card-bg);
+  border: 0.5px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular), 0 4px 16px rgba(15, 23, 42, 0.04);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 20px) * 0.7)) saturate(var(--lg-sat, 175%));
+  backdrop-filter: blur(calc(var(--lg-blur, 20px) * 0.7)) saturate(var(--lg-sat, 175%));
+  transition:
+    background 180ms ease,
+    border-color 180ms ease,
+    box-shadow 220ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark .dt-glass-card {
+  box-shadow: var(--dt-glass-specular), 0 6px 22px rgba(0, 0, 0, 0.28);
+}
+
+.dt-glass-pill-control {
+  background: var(--dt-glass-pill-bg);
+  border: 0.5px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 16px) * 0.6)) saturate(var(--lg-sat, 170%));
+  backdrop-filter: blur(calc(var(--lg-blur, 16px) * 0.6)) saturate(var(--lg-sat, 170%));
+}
+
+.dt-editorial-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  background: var(--dt-glass-card-bg);
+  border: 0.5px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular), var(--dt-card-shadow);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.75)) saturate(var(--lg-sat, 180%));
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.75)) saturate(var(--lg-sat, 180%));
+}
+
+/* Crisp 120ms Desktop Tactile Press — NEVER squishes big posters or cards! */
+.dt-spring-press {
+  transition:
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 140ms ease;
+}
+
+.dt-spring-press:active {
+  transform: scale(0.985);
+}
+
+@keyframes dtShimmerSweep {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.dt-skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 20%,
+    color-mix(in srgb, var(--dt-glass-border) 55%, var(--bg-subtle)) 50%,
+    var(--bg-subtle) 80%
+  );
+  background-size: 220% 100%;
+  animation: dtShimmerSweep 1.65s ease-in-out infinite;
+}
+
+/* Playing row live equalizer wave bars */
+.dt-eq-wave {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 13px;
+}
+
+.dt-eq-wave span {
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--accent, #fa2d48);
+  animation: dtEqBounce 0.85s ease-in-out infinite alternate;
+}
+
+.dt-eq-wave span:nth-child(2) {
+  animation-delay: 0.22s;
+}
+
+.dt-eq-wave span:nth-child(3) {
+  animation-delay: 0.44s;
+}
+
+.dt-eq-wave.is-paused span {
+  animation-play-state: paused;
+  height: 4px !important;
+}
+
+@keyframes dtEqBounce {
+  0% {
+    height: 3.5px;
+  }
+  100% {
+    height: 13px;
+  }
+}
+
+/* macOS Tahoe Inset Grouped Settings Surfaces & SF Squircle Badges */
+.dt-settings-outer-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  padding: 0 6px;
+  margin-bottom: 8px;
+}
+
+.dt-settings-group {
+  border-radius: 16px;
+  background: var(--dt-glass-card-bg);
+  border: 1px solid var(--dt-glass-border);
+  box-shadow: var(--dt-glass-specular), 0 2px 10px rgba(15, 23, 42, 0.03);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 18px) * 0.65)) saturate(var(--lg-sat, 170%));
+  backdrop-filter: blur(calc(var(--lg-blur, 18px) * 0.65)) saturate(var(--lg-sat, 170%));
+  overflow: hidden;
+}
+
+.dt-settings-row {
+  padding: 14px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.dt-settings-row + .dt-settings-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.dt-icon-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 6px rgba(15, 23, 42, 0.16);
+}
+
+@container dtstage (max-width: 720px) {
+  .dt-stage-pad,
+  .dt-stage-pad-x {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+  }
+}
+
+/* Container-aware Apple Continuity Connect workbench grid (zero narrow-column text wrap in 3-column shell!) */
+.dt-connect-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.dt-connect-side-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+@container dtstage (max-width: 600px) {
+  .dt-connect-side-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container dtstage (min-width: 960px) {
+  .dt-connect-main-grid {
+    grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  }
+
+  .dt-connect-side-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.dt-cover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  gap: 16px;
+}
+
+@media (min-width: 1680px) {
+  .dt-stage-container {
+    max-width: 1520px;
+  }
+
+  .dt-cover-grid {
+    grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
+    gap: 20px;
+  }
+}
+
+/* Short-window vertical rhythm (e.g. 980x640 Win11 Snap or 1366x768) */
+@media (max-height: 700px) {
+  .dt-apple-title {
+    font-size: 24px;
+  }
+
+  .dt-page-header {
+    padding-bottom: 12px;
+    gap: 10px;
+  }
+
+  .dt-stage-pad {
+    padding-top: 16px !important;
+  }
+}
+
+.dt-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Locate-song luminous highlight pulse */
+@keyframes dtLocatePulse {
+  0% {
+    background-color: color-mix(in srgb, var(--accent) 26%, transparent);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+  65% {
+    background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 0 transparent;
+  }
+}
+
+.dt-row-locate-pulse {
+  animation: dtLocatePulse 1.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Desktop Tahoe GPU transitions (native high-refresh Apple HIG spring curves) */
+.dt-page-enter-active {
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-page-leave-active {
+  transition:
+    opacity 105ms ease,
+    transform 110ms ease;
+}
+
+.dt-page-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 7px, 0) scale(0.996);
+}
+
+.dt-page-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -3px, 0) scale(0.998);
+}
+
+.dt-inspector-enter-active,
+.dt-inspector-leave-active {
+  transition:
+    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-inspector-enter-from,
+.dt-inspector-leave-to {
+  opacity: 0;
+  transform: translate3d(20px, 0, 0) scale(0.985);
+}
+
+/* Non-blocking Apple macOS 150ms route entrance micro-spring */
+@keyframes dtRouteEnter {
+  0% {
+    opacity: 0.01;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.dt-route-enter {
+  animation: dtRouteEnter 155ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Dock track switch micro-slide & play/pause icon morph */
+.dt-track-swap-enter-active {
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-track-swap-leave-active {
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+
+.dt-track-swap-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+
+.dt-track-swap-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+}
+
+.dt-icon-morph-enter-active,
+.dt-icon-morph-leave-active {
+  transition: opacity 120ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-icon-morph-enter-from,
+.dt-icon-morph-leave-to {
+  opacity: 0;
+  transform: scale(0.76);
+}
+
+/* Anchor-origin popover transforms */
+.dt-popover-origin-bl {
+  transform-origin: bottom left;
+}
+
+.dt-popover-origin-bc {
+  transform-origin: bottom center;
+}
+
+.dt-popover-origin-br {
+  transform-origin: bottom right;
+}
+
+.dt-popover-origin-tr {
+  transform-origin: top right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dt-route-enter,
+  .dt-dock-cover-aura.is-playing,
+  .dt-skeleton-shimmer,
+  .dt-eq-wave span,
+  .dt-shortcut-recording {
+    animation: none !important;
+  }
+
+  .dt-workspace-depth,
+  .dt-card-lift,
+  .dt-spring-press,
+  .dt-popover-enter-active,
+  .dt-popover-leave-active,
+  .dt-inspector-enter-active,
+  .dt-inspector-leave-active,
+  .dt-track-swap-enter-active,
+  .dt-track-swap-leave-active,
+  .dt-icon-morph-enter-active,
+  .dt-icon-morph-leave-active {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes dtShortcutPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 42%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+}
+
+.dt-shortcut-recording {
+  animation: dtShortcutPulse 1.4s ease-in-out infinite;
+}
+
+.dt-stage-enter-active,
+.dt-stage-leave-active {
+  transition:
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-stage-enter-from,
+.dt-stage-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 24px, 0) scale(0.985);
+}
+
+.dt-popover-enter-active {
+  transition:
+    opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-popover-leave-active {
+  transition:
+    opacity 110ms ease,
+    transform 110ms ease;
+}
+
+.dt-popover-enter-from,
+.dt-popover-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0) scale(0.97);
+}
+
+/* Apple HIG tactile card lift & button micro-motion */
+.dt-card-lift {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+.dt-card-lift:hover {
+  transform: translate3d(0, -2px, 0);
+}
+
+.dt-card-lift:active {
+  transform: scale(0.988);
+}
+
+.dt-drop-target-active {
+  background: var(--dt-selected-row) !important;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* Desktop override for shared views: eliminate double headers & give content breathing room above floating dock */
+.is-desktop-shell .dt-content-stage .am-scroll,
+.is-desktop-shell .dt-content-stage main {
+  padding-bottom: 112px;
+}
+
+.is-desktop-shell .dt-hide-mobile-header,
+body.is-desktop-mode .dt-content-stage .avatar-btn {
+  display: none !important;
+}
+
+/* ============================================================================
+   ZERO MOBILE BOTTOM SHEETS ON PC:
+   Promote EVERY .lg-scrim / .lg-sheet-slide / .lg-sheet-panel modal into a
+   centered macOS Tahoe Liquid Glass dialog with spring scale-fade animation.
+   ============================================================================ */
+body.is-desktop-mode .lg-scrim {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 28px 32px !important;
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
+}
+
+body.is-desktop-mode .lg-sheet-backdrop,
+body.is-desktop-mode .lg-sheet-slide {
+  width: 100% !important;
+  max-width: 540px !important;
+  margin: auto !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 0 !important;
+}
+
+body.is-desktop-mode .lg-sheet-slide:has(.lg-sheet-wide) {
+  max-width: 720px !important;
+}
+
+body.is-desktop-mode .lg-sheet-slide > .lg-sheet-panel,
+body.is-desktop-mode .lg-sheet-panel {
+  width: 100% !important;
+  max-width: 540px !important;
+  max-height: min(82vh, 720px) !important;
+  border-radius: 24px !important;
+  padding-top: 16px !important;
+  padding-bottom: 20px !important;
+  background: var(--dt-glass-popover-bg) !important;
+  border: 1px solid var(--dt-glass-border) !important;
+  box-shadow: var(--dt-glass-specular), var(--dt-dock-shadow) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(195%) !important;
+  backdrop-filter: blur(32px) saturate(195%) !important;
+  transform-origin: center center !important;
+}
+
+body.is-desktop-mode .lg-sheet-slide > .lg-sheet-panel.lg-sheet-wide,
+body.is-desktop-mode .lg-sheet-panel.lg-sheet-wide {
+  max-width: 720px !important;
+  height: min(78vh, 700px) !important;
+}
+
+/* Hide mobile bottom-sheet gray pill drag handles on desktop */
+body.is-desktop-mode .lg-sheet-panel .w-11.h-1\.5.rounded-full,
+body.is-desktop-mode .lg-sheet-panel .w-10.h-1.rounded-full {
+  display: none !important;
+}
+
+/* Replace mobile translateY(100%) slide-up with macOS Tahoe centered spring scale-fade */
+body.is-desktop-mode .lg-modal-enter-active {
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+body.is-desktop-mode .lg-modal-leave-active {
+  transition: opacity 160ms ease !important;
+}
+
+body.is-desktop-mode .lg-modal-enter-active > .lg-sheet-slide,
+body.is-desktop-mode .lg-modal-enter-active > .lg-sheet-panel {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+body.is-desktop-mode .lg-modal-leave-active > .lg-sheet-slide,
+body.is-desktop-mode .lg-modal-leave-active > .lg-sheet-panel {
+  transition:
+    transform 160ms ease,
+    opacity 150ms ease !important;
+}
+
+body.is-desktop-mode .lg-modal-enter-from > .lg-sheet-slide,
+body.is-desktop-mode .lg-modal-leave-to > .lg-sheet-slide,
+body.is-desktop-mode .lg-modal-enter-from > .lg-sheet-panel,
+body.is-desktop-mode .lg-modal-leave-to > .lg-sheet-panel {
+  opacity: 0 !important;
+  transform: scale(0.955) translate3d(0, 10px, 0) !important;
+}
+
+/* Keep floating batch dock centered inside desktop stage instead of full mobile bottom bar */
+body.is-desktop-mode .batch-dock-wrap {
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%);
+  width: min(520px, calc(100vw - 320px));
+  bottom: 96px !important;
+}
+
+/* macOS 26 Liquid Glass toggle switch */
+.dt-switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  padding: 2px;
+  border-radius: 9999px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: rgba(148, 163, 184, 0.28);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.dark .dt-switch {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.dt-switch.is-on {
+  border-color: transparent;
+  background: var(--accent, #3456be);
+}
+
+.dt-switch-thumb {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  transform: translateX(0);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dt-switch.is-on .dt-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* Floating Desktop Lyrics transparent window mode */
+html.is-lyrics-overlay-window,
+body.is-lyrics-overlay-window,
+body.is-lyrics-overlay-window #app {
+  background: transparent !important;
+  overflow: hidden !important;
+}

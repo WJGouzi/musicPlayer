@@ -1,0 +1,569 @@
+<script setup lang="ts">
+import { computed, onUnmounted, watch } from 'vue';
+import SongDetails from './SongDetails.vue';
+import iconPlaylist from '@iconify/icons-tabler/playlist';
+import { Icon } from '@iconify/vue';
+import iconPlayerTrackNext from '@iconify/icons-tabler/player-track-next';
+import iconHeart from '@iconify/icons-tabler/heart';
+import iconHeartFilled from '@iconify/icons-tabler/heart-filled';
+import iconPlayerPlay from '@iconify/icons-tabler/player-play';
+import iconMoon from '@iconify/icons-tabler/moon';
+import iconPhoto from '@iconify/icons-tabler/photo';
+import iconGauge from '@iconify/icons-tabler/gauge';
+import iconX from '@iconify/icons-tabler/x';
+import iconMusic from '@iconify/icons-tabler/music';
+import iconPlaylistAdd from '@iconify/icons-tabler/playlist-add';
+import iconTrash from '@iconify/icons-tabler/trash';
+import iconDownload from '@iconify/icons-tabler/download';
+import iconClock from '@iconify/icons-tabler/clock';
+import iconChevronRight from '@iconify/icons-tabler/chevron-right';
+import iconDevices from '@iconify/icons-tabler/devices';
+import type { SleepTimerMode } from '@/types/music';
+import { usePlayerStore } from '@/stores/player';
+import { usePlaylistsStore } from '@/stores/playlists';
+import { usePluginsStore } from '@/stores/plugins';
+import { useSettingsStore } from '@/stores/settings';
+import { useUiStore } from '@/stores/ui';
+import { useConnectStore } from '@/services/sync/meluneConnectService';
+import { useI18n } from '@/i18n';
+import { useDraggableSheet } from '@/composables/useDraggableSheet';
+import { echoSystem } from '@/native/echoSystem';
+
+const player = usePlayerStore();
+const playlistsStore = usePlaylistsStore();
+const plugins = usePluginsStore();
+const settings = useSettingsStore();
+const ui = useUiStore();
+const connect = useConnectStore();
+const { t } = useI18n();
+
+const canPushNextToRemote = computed(
+  () => Boolean(plugins.hasDeviceConnectCapability && connect.isHostOnline && connect.activeRemoteHost),
+);
+
+async function pushSongNextToRemote() {
+  if (!song.value || !connect.activeRemoteHost) return;
+  const s = song.value;
+  const targetName = connect.activeRemoteHost.deviceName;
+  echoSystem.haptic('medium');
+  close();
+  const ok = await connect.pushSongNextToRemoteHost(s);
+  ui.showToast(ok ? `已推送《${s.title}》到「${targetName}」下一首播放` : connect.lastActionError || '推送失败');
+}
+
+const song = computed(() => ui.actionSheetSong);
+const playlistCtx = computed(() => ui.actionSheetContext);
+const canRemoveFromPlaylist = computed(() =>
+  Boolean(playlistCtx.value?.isOwner && playlistCtx.value.listId && song.value?.fileId),
+);
+const isFav = computed(() => player.isSongFavorite(song.value));
+const isCurrentPlayingSong = computed(() => {
+  const s = song.value;
+  const cur = player.currentSong;
+  if (!s || !cur) return false;
+  if (s.id && cur.id && s.id === cur.id) return true;
+  return Boolean(s.hash && cur.hash && s.hash.toLowerCase() === cur.hash.toLowerCase());
+});
+const songOffsetKey = computed(() => {
+  const s = song.value;
+  return s ? (s.hash ? s.hash.toLowerCase() : s.id) : '';
+});
+const currentLyricOffsetMs = computed(() => settings.getLyricOffset(songOffsetKey.value));
+const lyricOffsetBadge = computed(() => {
+  const ms = currentLyricOffsetMs.value;
+  if (ms === 0) return '0.0s';
+  const sec = (ms / 1000).toFixed(1);
+  return ms > 0 ? `提前 +${sec}s` : `延后 ${sec}s`;
+});
+
+function nudgeLyricOffset(deltaMs: number) {
+  const key = songOffsetKey.value;
+  if (!key) return;
+  echoSystem.haptic('selection');
+  settings.adjustLyricOffset(key, deltaMs);
+}
+
+function resetLyricOffset() {
+  const key = songOffsetKey.value;
+  if (!key) return;
+  echoSystem.haptic('light');
+  settings.resetLyricOffset(key);
+  ui.showToast(t('np.lyricOffsetReset'));
+}
+
+const dragSheet = useDraggableSheet({
+  onDismiss: () => {
+    ui.closeSongActions();
+  },
+});
+
+watch(song, (next) => {
+  if (next) dragSheet.reset();
+});
+
+const speedOptions = [0.75, 1, 1.25, 1.5];
+
+const sleepOptions = computed<Array<{ id: SleepTimerMode; label: string }>>(() => [
+  { id: 'off', label: t('song.sleepOff') },
+  { id: '15', label: t('song.sleep15') },
+  { id: '30', label: t('song.sleep30') },
+  { id: '60', label: t('song.sleep60') },
+  { id: 'track', label: t('song.sleepTrack') },
+]);
+
+function close() {
+  ui.closeSongActions();
+}
+
+function openAddToPlaylist() {
+  if (!song.value) return;
+  const s = song.value;
+  close();
+  ui.openAddToPlaylist(s);
+}
+
+async function removeFromCurrentPlaylist() {
+  const s = song.value;
+  const ctx = playlistCtx.value;
+  if (!s || !ctx?.isOwner || !ctx.listId || !s.fileId) return;
+  echoSystem.haptic('medium');
+  close();
+  try {
+    const removed = await playlistsStore.removeSongsFromPlaylist(
+      { id: ctx.listId, listId: ctx.listId, isFavorite: ctx.isFavorite },
+      [s],
+    );
+    if (removed > 0) {
+      ctx.onTrackRemoved?.(s);
+      ui.showToast(t('playlist.removedToast', { count: removed }));
+    } else {
+      ui.showToast(t('playlist.actionFailed'));
+    }
+  } catch (e: any) {
+    ui.showToast(e?.message || t('playlist.actionFailed'), 3000);
+  }
+}
+
+function playNow() {
+  if (!song.value) return;
+  const s = song.value;
+  close();
+  void player.playSong(s);
+}
+
+function playNext() {
+  if (!song.value) return;
+  player.addToQueueNext(song.value);
+  close();
+}
+
+function toggleFav() {
+  if (!song.value) return;
+  const s = song.value;
+  close();
+  void player.toggleFavorite(s);
+}
+
+function openPoster() {
+  if (!song.value) return;
+  const s = song.value;
+  close();
+  ui.lyricPosterSong = s;
+}
+
+async function downloadCurrentSong() {
+  if (!song.value || !plugins.hasMediaDownloader) return;
+  const s = song.value;
+  echoSystem.haptic('light');
+  close();
+  await plugins.enqueueMediaDownload([s]);
+}
+
+const inQueue = computed(() => Boolean(song.value && player.isInQueue(song.value)));
+function appendToQueue() {
+  if (!song.value) return;
+  if (player.appendToQueue([song.value])) {
+    close();
+    ui.showToast('已加入待播清单');
+  }
+}
+
+let press: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined;
+function cancelCopy() {
+  if (press) clearTimeout(press.timer);
+  press = undefined;
+}
+function startCopy(event: PointerEvent, text: string, label: string) {
+  cancelCopy();
+  if (event.button !== 0 || !event.isPrimary || !text) return;
+  press = {
+    x: event.clientX, y: event.clientY,
+    timer: setTimeout(async () => {
+      press = undefined;
+      try {
+        await echoSystem.copyToClipboard(text);
+        ui.showToast(`已复制${label}`);
+      } catch {
+        ui.showToast('复制失败');
+      }
+    }, 480),
+  };
+}
+function moveCopy(event: PointerEvent) {
+  if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelCopy();
+}
+watch(song, cancelCopy);
+onUnmounted(cancelCopy);
+</script>
+
+<template>
+  <Transition name="lg-modal" appear>
+    <div v-if="song" class="fixed inset-0 z-[80] flex flex-col justify-end lg-scrim" @click="close">
+      <div class="lg-sheet-slide" @click.stop>
+        <div
+          :ref="dragSheet.setSheetEl"
+          class="lg-sheet-panel rounded-t-[28px] px-4 pt-2 pb-[calc(var(--safe-bottom)+18px)] space-y-3 h-[78vh] max-h-[78vh] flex flex-col overflow-hidden"
+          :style="dragSheet.sheetStyle.value"
+          data-song-action-sheet
+        >
+          <!-- Drag Handle -->
+          <div
+            class="pt-1 pb-1.5 touch-none shrink-0"
+            @touchstart="dragSheet.onHandleTouchStart"
+            @touchmove="dragSheet.onHandleTouchMove"
+            @touchend="dragSheet.onHandleTouchEnd"
+            @touchcancel="dragSheet.onHandleTouchEnd"
+          >
+            <div class="w-11 h-1.5 rounded-full bg-[var(--text-tertiary)]/55 mx-auto" />
+          </div>
+
+            <!-- Refined Track Hero Header -->
+            <div class="flex items-center shrink-0 gap-3 px-1 pb-2.5 am-hairline-b">
+              <div class="w-14 h-14 rounded-[13px] overflow-hidden bg-[var(--bg-subtle)] border border-[var(--hairline)] shrink-0 shadow-sm flex items-center justify-center">
+                <img v-if="song.coverUrl" :src="song.coverUrl" class="w-full h-full object-cover" alt="" />
+                <Icon v-else :icon="iconMusic" class="w-6 h-6 text-[var(--text-tertiary)]" />
+              </div>
+              <div class="min-w-0 flex-1 select-none" @contextmenu.prevent
+                @pointermove="moveCopy" @pointerup="cancelCopy" @pointerleave="cancelCopy" @pointercancel="cancelCopy">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[16px] font-bold truncate text-[var(--text-primary)]" title="长按复制歌名"
+                    @pointerdown="startCopy($event, song.title, '歌名')">{{ song.title }}</span>
+                  <span
+                    v-if="song.hashFlac"
+                    class="px-1.5 py-0.5 rounded-[5px] bg-[var(--bg-subtle)] text-[9px] font-bold text-[var(--text-secondary)] shrink-0"
+                  >
+                    {{ t('song.lossless') }}
+                  </span>
+                </div>
+                <div class="text-[13px] truncate text-[var(--text-secondary)] mt-0.5">
+                  <span title="长按复制歌手" @pointerdown="startCopy($event, song.artist, '歌手')">{{ song.artist }}</span><template v-if="song.album"> · {{ song.album }}</template>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="w-8 h-8 rounded-full bg-[var(--bg-subtle)] border-0 flex items-center justify-center text-[var(--text-secondary)] am-tap shrink-0"
+                :aria-label="t('common.close')"
+                @click="close"
+              >
+                <Icon :icon="iconX" class="w-4 h-4" />
+              </button>
+            </div>
+
+          <div class="flex-1 min-h-0 am-scroll space-y-3 pb-1">
+            <div class="quick-grid gap-2">
+              <button v-if="inQueue && !isCurrentPlayingSong" type="button" class="quick-tile am-tap" @click="playNext">
+                <span class="quick-tile-icon bg-[#5856d6]/12 text-[#5856d6]">
+                  <Icon :icon="iconPlayerTrackNext" class="w-5 h-5" />
+                </span>
+                <span class="quick-tile-label">{{ t('song.playNext') }}</span>
+              </button>
+
+              <button v-if="!inQueue" type="button" class="quick-tile am-tap" data-queue-append @click="appendToQueue">
+                <span class="quick-tile-icon bg-[#007aff]/12 text-[#007aff]"><Icon :icon="iconPlaylist" class="w-5 h-5" /></span>
+                <span class="quick-tile-label">加入待播</span>
+              </button>
+              <button v-if="isCurrentPlayingSong" type="button" class="quick-tile am-tap" @click="openAddToPlaylist">
+                <span class="quick-tile-icon bg-[#5856d6]/12 text-[#5856d6]"><Icon :icon="iconPlaylistAdd" class="w-5 h-5" /></span>
+                <span class="quick-tile-label">加到歌单</span>
+              </button>
+              <button type="button" class="quick-tile am-tap" @click="toggleFav">
+                <span
+                  class="quick-tile-icon"
+                  :class="isFav ? 'am-accent-bg text-[var(--accent-fg)]' : 'bg-[#ff375f]/12 text-[#ff375f]'"
+                >
+                  <Icon :icon="isFav ? iconHeartFilled : iconHeart" class="w-5 h-5" />
+                </span>
+                <span class="quick-tile-label">{{ isFav ? t('song.favorited') : t('song.favorite') }}</span>
+              </button>
+
+              <button type="button" class="quick-tile am-tap" @click="openPoster">
+                <span class="quick-tile-icon bg-[#ff9500]/14 text-[#e08200]">
+                  <Icon :icon="iconPhoto" class="w-5 h-5" />
+                </span>
+                <span class="quick-tile-label">{{ t('song.poster') }}</span>
+              </button>
+
+              <button
+                v-if="plugins.hasMediaDownloader"
+                type="button"
+                class="quick-tile am-tap"
+                data-song-action-download
+                @click="downloadCurrentSong"
+              >
+                <span class="quick-tile-icon bg-[#0ea5e9]/14 text-[#0284c7]">
+                  <Icon :icon="iconDownload" class="w-5 h-5" />
+                </span>
+                <span class="quick-tile-label">{{ t('song.download') }}</span>
+              </button>
+            </div>
+
+            <SongDetails :song="song">
+            <!-- Playback Speed + Sleep Timer Dual Controls Card -->
+            <div class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3.5 shadow-xs space-y-3.5">
+              <!-- Speed Row (Clean 0.75x / 1.0x / 1.25x / 1.5x — ZERO overflow!) -->
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                    <span class="sas-row-icon bg-[#007aff]/12 text-[#007aff]">
+                      <Icon :icon="iconGauge" class="w-3.5 h-3.5" />
+                    </span>
+                    <span>{{ t('song.speed') }}</span>
+                  </div>
+                  <span class="text-[12px] font-semibold am-accent-text tabular-nums">{{ player.playbackSpeed }}x</span>
+                </div>
+                <div class="grid grid-cols-4 gap-1.5">
+                  <button
+                    v-for="spd in speedOptions"
+                    :key="spd"
+                    type="button"
+                    class="h-8 px-1 rounded-xl text-[12px] font-semibold border-0 am-tap transition-colors tabular-nums truncate"
+                    :class="
+                      player.playbackSpeed === spd
+                        ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                    "
+                    @click="player.setPlaybackSpeed(spd)"
+                  >
+                    {{ spd === 1 ? t('song.speedNormal') : `${spd}x` }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="am-hairline-t pt-3">
+                <div class="flex items-center justify-between mb-2">
+                  <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                    <span class="sas-row-icon bg-[#5856d6]/12 text-[#5856d6]">
+                      <Icon :icon="iconMoon" class="w-3.5 h-3.5" />
+                    </span>
+                    <span>{{ t('song.sleepTimer') }}</span>
+                  </div>
+                  <span v-if="player.sleepTimerBadge" class="text-[12px] font-semibold am-accent-text tabular-nums">
+                    {{ player.sleepTimerBadge }}
+                  </span>
+                </div>
+                <div class="grid grid-cols-5 gap-1.5">
+                  <button
+                    v-for="opt in sleepOptions"
+                    :key="opt.id"
+                    type="button"
+                    class="h-8 px-1 rounded-xl text-[11px] font-semibold border-0 am-tap transition-colors truncate"
+                    :class="
+                      player.sleepTimerMode === opt.id
+                        ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                        : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'
+                    "
+                    @click="player.setSleepTimer(opt.id)"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Discover & Playlist Management Actions (Apple Settings Squircle Badges) -->
+            <div class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden divide-y divide-[var(--hairline)] shadow-xs">
+              <button
+                v-if="canPushNextToRemote"
+                type="button"
+                class="sheet-item am-tap"
+                data-song-action-push-next-remote
+                @click="pushSongNextToRemote"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#34c759]/14 text-[#2fb350]">
+                    <Icon :icon="iconDevices" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold">推送到「{{ connect.activeRemoteHost?.deviceName }}」下一首</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+              </button>
+              <button v-if="!isCurrentPlayingSong" type="button" class="sheet-item am-tap" @click="openAddToPlaylist">
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#ff2d55]/12 text-[#ff2d55]">
+                    <Icon :icon="iconPlaylistAdd" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold am-accent-text">{{ t('song.addToPlaylist') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+              </button>
+              <button v-if="!isCurrentPlayingSong" type="button" class="sheet-item am-tap" @click="playNow">
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#34c759]/12 text-[#2fb350]">
+                    <Icon :icon="iconPlayerPlay" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate">{{ t('song.playNow') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+              </button>
+            </div>
+
+            <!-- Context-Aware Remove From Current Self-Created Playlist -->
+            <div
+              v-if="canRemoveFromPlaylist"
+              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden shadow-xs"
+            >
+              <button
+                type="button"
+                class="sheet-item am-tap text-[#ff3b30]"
+                @click="removeFromCurrentPlaylist"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#ff3b30]/12 text-[#ff3b30]">
+                    <Icon :icon="iconTrash" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold text-[#ff3b30]">{{ t('song.removeFromPlaylist') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[#ff3b30]/60 shrink-0" />
+              </button>
+            </div>
+
+            <!-- Tucked Lyric Timing Offset Adjuster (Current Playing Song Only) -->
+            <div
+              v-if="isCurrentPlayingSong"
+              data-action-lyric-offset
+              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3.5 shadow-xs space-y-2.5"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                  <span class="sas-row-icon bg-[#0ea5e9]/12 text-[#0284c7]">
+                    <Icon :icon="iconClock" class="w-3.5 h-3.5" />
+                  </span>
+                  <span>{{ t('np.lyricOffset') }}</span>
+                </div>
+                <span
+                  class="text-[12px] font-semibold tabular-nums"
+                  :class="currentLyricOffsetMs !== 0 ? 'am-accent-text' : 'text-[var(--text-secondary)]'"
+                >
+                  {{ lyricOffsetBadge }}
+                </span>
+              </div>
+              <div class="grid grid-cols-5 gap-1.5">
+                <button
+                  type="button"
+                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
+                  @click="nudgeLyricOffset(-1000)"
+                >
+                  -1s
+                </button>
+                <button
+                  type="button"
+                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
+                  @click="nudgeLyricOffset(-500)"
+                >
+                  -0.5s
+                </button>
+                <button
+                  type="button"
+                  class="h-8 rounded-xl text-[11.5px] font-semibold border-0 am-tap"
+                  :class="
+                    currentLyricOffsetMs !== 0
+                      ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
+                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                  "
+                  @click="resetLyricOffset"
+                >
+                  归零
+                </button>
+                <button
+                  type="button"
+                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
+                  @click="nudgeLyricOffset(500)"
+                >
+                  +0.5s
+                </button>
+                <button
+                  type="button"
+                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
+                  @click="nudgeLyricOffset(1000)"
+                >
+                  +1s
+                </button>
+              </div>
+            </div>
+            </SongDetails>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Transition>
+</template>
+
+<style scoped>
+.quick-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.quick-tile {
+  border: 0.5px solid var(--hairline);
+  border-radius: 18px;
+  background: var(--bg-card);
+  padding: 11px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  min-width: 0;
+}
+
+.quick-tile-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.quick-tile-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sas-row-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sheet-item {
+  width: 100%;
+  height: 49px;
+  padding: 0 14px;
+  background: transparent;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+</style>

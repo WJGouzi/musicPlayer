@@ -1,0 +1,4592 @@
+package com.xhd2005.puretone.plugins
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.StatusBarManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Icon
+import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.Size
+import android.view.HapticFeedbackConstants
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import androidx.activity.result.ActivityResult
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
+import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
+import com.xhd2005.puretone.MainActivity
+import com.xhd2005.puretone.BuildConfig
+import com.xhd2005.puretone.R
+import com.xhd2005.puretone.audio.AudioMatchForegroundService
+import com.xhd2005.puretone.audio.AudioMatchOrbManager
+import com.xhd2005.puretone.audio.AudioMatchRecorder
+import com.xhd2005.puretone.overlay.DesktopLyricsOverlayManager
+import com.xhd2005.puretone.player.DeviceRom
+import com.xhd2005.puretone.player.DeviceRomDetector
+import com.xhd2005.puretone.player.EchoPlaybackService
+import com.xhd2005.puretone.player.OriginPlayer
+import com.xhd2005.puretone.player.PlaybackTileService
+import com.xhd2005.puretone.ui.FluidTransitionCurtainView
+import com.xhd2005.puretone.ui.QrScannerActivity
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+import org.json.JSONObject
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+private class PureToneKvDbHelper(context: Context) :
+    SQLiteOpenHelper(context, "puretone_kv.db", null, 1) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS kv_store (
+                k TEXT PRIMARY KEY NOT NULL,
+                v TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+}
+
+/**
+ * Hardware-backed Android Keystore AES-256-GCM cipher for sensitive KV keys (e.g. `accounts.v1`).
+ * Seamlessly reads legacy plaintext values from v2.4.11 and earlier, flagging them for silent
+ * background migration, and falls back gracefully on broken OEM Keystore implementations.
+ */
+private object SensitiveKvCipher {
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val KEY_ALIAS = "melune_kv_master_key_v1"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val GCM_IV_LEN = 12
+    private const val GCM_TAG_BITS = 128
+    const val ENC_PREFIX = "ptenc:v1:"
+
+    @Synchronized
+    private fun getOrCreateKey(): SecretKey? {
+        return try {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+            if (existing != null) return existing
+
+            val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val spec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            kg.init(spec)
+            kg.generateKey()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun encrypt(plain: String): String {
+        if (plain.isEmpty()) return plain
+        return try {
+            val key = getOrCreateKey() ?: return plain
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            if (iv == null || iv.size != GCM_IV_LEN) return plain
+            val cipherBytes = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(GCM_IV_LEN + cipherBytes.size)
+            System.arraycopy(iv, 0, combined, 0, GCM_IV_LEN)
+            System.arraycopy(cipherBytes, 0, combined, GCM_IV_LEN, cipherBytes.size)
+            ENC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
+        } catch (_: Exception) {
+            // Graceful fallback on exotic ROM Keystore failures so accounts are never lost
+            plain
+        }
+    }
+
+    /**
+     * Returns `(decodedValue, needsMigration)`.
+     * Legacy unencrypted values are returned losslessly with `needsMigration = true`.
+     */
+    fun decrypt(stored: String): Pair<String?, Boolean> {
+        if (!stored.startsWith(ENC_PREFIX)) {
+            return stored to true
+        }
+        return try {
+            val key = getOrCreateKey() ?: return null to false
+            val payload = Base64.decode(stored.substring(ENC_PREFIX.length), Base64.NO_WRAP)
+            if (payload.size <= GCM_IV_LEN) return null to false
+            val iv = payload.copyOfRange(0, GCM_IV_LEN)
+            val cipherBytes = payload.copyOfRange(GCM_IV_LEN, payload.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            val plainBytes = cipher.doFinal(cipherBytes)
+            String(plainBytes, Charsets.UTF_8) to false
+        } catch (_: Exception) {
+            null to false
+        }
+    }
+}
+
+@CapacitorPlugin(
+    name = "EchoSystem",
+    permissions = [
+        Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications"),
+        Permission(strings = [Manifest.permission.READ_MEDIA_AUDIO], alias = "audioMedia"),
+        Permission(strings = [Manifest.permission.READ_EXTERNAL_STORAGE], alias = "legacyStorage"),
+        Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
+        Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
+    ],
+)
+class EchoSystemPlugin : Plugin() {
+
+    private lateinit var dbHelper: PureToneKvDbHelper
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val audioMatchRecorder: AudioMatchRecorder
+        get() = AudioMatchForegroundService.sharedRecorder
+    private val orientationTransitionSeq = AtomicInteger(0)
+    private var orientationCurtainView: FluidTransitionCurtainView? = null
+    private var curtainAutoDismissRunnable: Runnable? = null
+    private var pendingOrientationResolver: (() -> Unit)? = null
+    private val updateExecutor = Executors.newSingleThreadExecutor()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val downloadExecutor = Executors.newFixedThreadPool(4)
+    private val activeDownloadCalls = ConcurrentHashMap<String, okhttp3.Call>()
+    private val cancelledDownloadIds = ConcurrentHashMap.newKeySet<String>()
+    private val updateDownloadInProgress = AtomicBoolean(false)
+    private val updateDownloadCancelled = AtomicBoolean(false)
+    private val activeUpdateCall = AtomicReference<okhttp3.Call?>(null)
+    private val lanDiscoveryExecutor = Executors.newSingleThreadExecutor()
+    private val lanHttpExecutor = Executors.newFixedThreadPool(2)
+    private val lanDiscoveryRunning = AtomicBoolean(false)
+    private val discoveredLanPeers = ConcurrentHashMap<String, JSONObject>()
+    private var lanDiscoverySocket: DatagramSocket? = null
+    private var lanMulticastLock: WifiManager.MulticastLock? = null
+    @Volatile private var lanHostServer: MeluneLanHostServer? = null
+
+    @Synchronized
+    private fun getOrCreateLanHost(): MeluneLanHostServer {
+        lanHostServer?.let { return it }
+        return MeluneLanHostServer(context.applicationContext) { eventJson ->
+            try {
+                notifyListeners("connectHostEvent", JSObject.fromJSONObject(eventJson))
+            } catch (_: Exception) {}
+        }.also { lanHostServer = it }
+    }
+    private val updateHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+    private var latestInsets: JSObject = JSObject().apply {
+        put("top", 0)
+        put("bottom", 0)
+        put("left", 0)
+        put("right", 0)
+        put("imeBottom", 0)
+    }
+
+    override fun load() {
+        super.load()
+        instance = this
+        dbHelper = PureToneKvDbHelper(context.applicationContext)
+        cleanupLegacyNotificationChannels()
+
+        activity?.runOnUiThread {
+            val root = activity.window?.decorView ?: return@runOnUiThread
+            val isNativeCarHeadUnit = DeviceFormFactorDetector.detect(context).formFactor == "car"
+            ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+                val sysBars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+                )
+                val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+                val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+                val payload = JSObject().apply {
+                    // On Android Automotive OS (setDecorFitsSystemWindows = true), the OS already frames
+                    // the WebView cleanly between the opaque top status bar and bottom HVAC bar — zero double padding.
+                    put("top", if (isNativeCarHeadUnit) 0 else Math.round(sysBars.top / density))
+                    put("bottom", if (isNativeCarHeadUnit) 0 else Math.round(sysBars.bottom / density))
+                    put("left", if (isNativeCarHeadUnit) 0 else Math.round(sysBars.left / density))
+                    put("right", if (isNativeCarHeadUnit) 0 else Math.round(sysBars.right / density))
+                    put("imeBottom", Math.round(ime.bottom / density))
+                }
+                latestInsets = payload
+                notifyListeners("insetsChange", payload, true)
+                insets
+            }
+            ViewCompat.requestApplyInsets(root)
+        }
+    }
+
+    override fun handleOnDestroy() {
+        if (instance === this) instance = null
+        orientationTransitionSeq.incrementAndGet()
+        pendingOrientationResolver?.invoke()
+        pendingOrientationResolver = null
+        curtainAutoDismissRunnable?.let { uiHandler.removeCallbacks(it) }
+        curtainAutoDismissRunnable = null
+        orientationCurtainView?.let { v ->
+            v.animate().cancel()
+            (v.parent as? ViewGroup)?.removeView(v)
+        }
+        orientationCurtainView = null
+        audioMatchRecorder.stop()
+        AudioMatchOrbManager.setVisible(context.applicationContext, false)
+        lanDiscoveryRunning.set(false)
+        try {
+            lanHostServer?.shutdown()
+        } catch (_: Exception) {}
+        lanHostServer = null
+        try {
+            lanDiscoverySocket?.close()
+        } catch (_: Exception) {}
+        lanDiscoverySocket = null
+        try {
+            if (lanMulticastLock?.isHeld == true) lanMulticastLock?.release()
+        } catch (_: Exception) {}
+        lanMulticastLock = null
+        lanDiscoveryExecutor.shutdownNow()
+        lanHttpExecutor.shutdownNow()
+        updateExecutor.shutdownNow()
+        ioExecutor.shutdownNow()
+        if (::dbHelper.isInitialized) {
+            try {
+                dbHelper.close()
+            } catch (_: Exception) {
+            }
+        }
+        super.handleOnDestroy()
+    }
+
+    private fun kvWriteRaw(key: String, rawValue: String) {
+        val cv = ContentValues().apply {
+            put("k", key)
+            put("v", rawValue)
+            put("updated_at", System.currentTimeMillis())
+        }
+        dbHelper.writableDatabase.insertWithOnConflict("kv_store", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @PluginMethod
+    fun kvGet(call: PluginCall) {
+        val key = call.getString("key") ?: return call.reject("Missing key")
+        var value: String? = null
+        try {
+            dbHelper.readableDatabase.rawQuery("SELECT v FROM kv_store WHERE k = ?", arrayOf(key)).use { c ->
+                if (c.moveToFirst()) value = c.getString(0)
+            }
+            if (value != null && isSensitiveKvKey(key)) {
+                val (decoded, needsMigration) = SensitiveKvCipher.decrypt(value!!)
+                if (needsMigration && !decoded.isNullOrEmpty()) {
+                    val encrypted = SensitiveKvCipher.encrypt(decoded)
+                    if (encrypted.startsWith(SensitiveKvCipher.ENC_PREFIX)) {
+                        try {
+                            kvWriteRaw(key, encrypted)
+                        } catch (_: Exception) {
+                            // Migration retry on next launch
+                        }
+                    }
+                }
+                value = decoded
+            }
+        } catch (_: Exception) {
+            value = null
+        }
+        call.resolve(JSObject().put("value", value))
+    }
+
+    @PluginMethod
+    fun kvSet(call: PluginCall) {
+        val key = call.getString("key") ?: return call.reject("Missing key")
+        val value = call.getString("value") ?: ""
+        try {
+            val stored = if (isSensitiveKvKey(key) && value.isNotEmpty()) {
+                SensitiveKvCipher.encrypt(value)
+            } else {
+                value
+            }
+            kvWriteRaw(key, stored)
+            if (key == "player.preferredMode.v1") {
+                android.app.backup.BackupManager(context).dataChanged()
+            }
+            call.resolve()
+        } catch (e: Exception) {
+            call.reject("KV write failed: ${e.message}", e)
+        }
+    }
+
+    @PluginMethod
+    fun kvDelete(call: PluginCall) {
+        val key = call.getString("key") ?: return call.reject("Missing key")
+        try {
+            dbHelper.writableDatabase.delete("kv_store", "k = ?", arrayOf(key))
+        } catch (_: Exception) {
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun kvKeys(call: PluginCall) {
+        val prefix = call.getString("prefix") ?: ""
+        val keys = JSArray()
+        try {
+            val sql = if (prefix.isEmpty()) "SELECT k FROM kv_store" else "SELECT k FROM kv_store WHERE k LIKE ?"
+            val args = if (prefix.isEmpty()) null else arrayOf("$prefix%")
+            dbHelper.readableDatabase.rawQuery(sql, args).use { c ->
+                while (c.moveToNext()) keys.put(c.getString(0))
+            }
+        } catch (_: Exception) {
+        }
+        call.resolve(JSObject().put("keys", keys))
+    }
+
+    /**
+     * 将全部 KV 数据导出到公共下载目录（Download/听屿/tingyu_backup.json），
+     * 用于 app 卸载后重装时无感恢复喜欢的音乐、历史播放、播放模式、偏好设置等。
+     * 该文件位于共享存储，不随 app 卸载而删除。
+     */
+    @PluginMethod
+    fun exportPublicBackup(call: PluginCall) {
+        try {
+            val all = JSObject()
+            dbHelper.readableDatabase.rawQuery("SELECT k, v FROM kv_store", null).use { c ->
+                while (c.moveToNext()) {
+                    all.put(c.getString(0), c.getString(1))
+                }
+            }
+            val json = all.toString()
+            val bytes = json.toByteArray(Charsets.UTF_8)
+            val ctx = context.applicationContext
+            val cr = ctx.contentResolver
+
+            // 删除已有的同名旧备份，避免多版本堆积
+            try {
+                val sel = "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.MIME_TYPE} = ?"
+                val selArgs = arrayOf("tingyu_backup.json", "application/json")
+                cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID), sel, selArgs, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+                        cr.delete(uri, null, null)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            val cv = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, "tingyu_backup.json")
+                put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/听屿")
+                }
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: return call.reject("Cannot create backup file")
+            cr.openOutputStream(uri, "w")?.use { it.write(bytes) }
+            cv.clear()
+            cv.put(MediaStore.Downloads.IS_PENDING, 0)
+            cr.update(uri, cv, null, null)
+            call.resolve(JSObject().put("ok", true).put("bytes", bytes.size))
+        } catch (e: Exception) {
+            call.reject("Export backup failed: ${e.message}", e)
+        }
+    }
+
+    /**
+     * 从公共下载目录读取 tingyu_backup.json 并恢复 KV 数据。
+     * 仅写入本地尚不存在的 key，避免用旧备份覆盖新数据。
+     * 全新安装（本地无数据）时会完整恢复；正常启动时不会覆盖已有数据。
+     */
+    @PluginMethod
+    fun importPublicBackup(call: PluginCall) {
+        try {
+            val ctx = context.applicationContext
+            val cr = ctx.contentResolver
+            val uri = run {
+                val sel = "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.MIME_TYPE} = ?"
+                val selArgs = arrayOf("tingyu_backup.json", "application/json")
+                cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID), sel, selArgs, "${MediaStore.Downloads.DATE_MODIFIED} DESC")?.use { c ->
+                    if (c.moveToFirst()) {
+                        ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0))
+                    } else null
+                }
+            } ?: return call.resolve(JSObject().put("found", false).put("imported", 0))
+
+            val json = cr.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return call.resolve(JSObject().put("found", false).put("imported", 0))
+            val obj = JSObject(json)
+            var imported = 0
+            var skipped = 0
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (k.isNullOrEmpty()) continue
+                // 仅恢复本地尚不存在的 key，避免覆盖用户的新数据
+                var exists = false
+                try {
+                    dbHelper.readableDatabase.rawQuery("SELECT 1 FROM kv_store WHERE k = ? LIMIT 1", arrayOf(k)).use { c ->
+                        exists = c.moveToFirst()
+                    }
+                } catch (_: Exception) {
+                }
+                if (exists) {
+                    skipped += 1
+                    continue
+                }
+                val v = obj.optString(k, null) ?: continue
+                try {
+                    kvWriteRaw(k, v)
+                    imported += 1
+                } catch (_: Exception) {
+                }
+            }
+            call.resolve(JSObject().put("found", true).put("imported", imported).put("skipped", skipped))
+        } catch (e: Exception) {
+            call.reject("Import backup failed: ${e.message}", e)
+        }
+    }
+
+    @PluginMethod
+    fun getInsets(call: PluginCall) {
+        call.resolve(latestInsets)
+    }
+
+    @PluginMethod
+    fun setStatusBarStyle(call: PluginCall) {
+        val darkIcons = call.getBoolean("darkIcons", false) ?: false
+        activity?.runOnUiThread {
+            val window = activity.window ?: return@runOnUiThread
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = darkIcons
+            controller.isAppearanceLightNavigationBars = darkIcons
+            // Sync Android Window & WebView hardware backing surface with current Light/Dark/NowPlaying mode
+            // so transient Chromium Skia tile reallocations in Light Mode never flash dark navy (#0B1336).
+            val surfaceColor = if (darkIcons) Color.WHITE else Color.parseColor("#0D0D10")
+            window.setBackgroundDrawable(ColorDrawable(surfaceColor))
+            bridge?.webView?.setBackgroundColor(surfaceColor)
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun notifyFirstFrameReady(call: PluginCall) {
+        isFirstFrameReady = true
+        call.resolve(JSObject().put("ok", true))
+    }
+
+    private fun dismissOrientationCurtainLocked(expectedTransitionId: Int = 0) {
+        val currentSeq = orientationTransitionSeq.get()
+        if (expectedTransitionId != 0 && expectedTransitionId != currentSeq) {
+            return
+        }
+        curtainAutoDismissRunnable?.let { uiHandler.removeCallbacks(it) }
+        curtainAutoDismissRunnable = null
+        val curtain = orientationCurtainView ?: return
+        curtain.animate().cancel()
+        curtain.animate()
+            .alpha(0f)
+            .setDuration(220L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                if (orientationTransitionSeq.get() == currentSeq) {
+                    (curtain.parent as? ViewGroup)?.removeView(curtain)
+                    if (orientationCurtainView === curtain) {
+                        orientationCurtainView = null
+                    }
+                }
+            }
+            .start()
+    }
+
+    @PluginMethod
+    fun setScreenOrientation(call: PluginCall) {
+        val mode = call.getString("mode") ?: "portrait"
+        val targetLandscape = mode == "landscape"
+        val useCurtain = call.getBoolean("useCurtain", true) ?: true
+        val autoDismissMs = (call.getInt("autoDismissMs") ?: 1100).coerceIn(180, 2500).toLong()
+        val rawColors = call.getArray("fluidColors")?.let { arr ->
+            val list = ArrayList<String>(4)
+            for (i in 0 until arr.length()) {
+                val c = arr.optString(i, "")
+                if (c.isNotBlank()) list.add(c)
+            }
+            list
+        }
+
+        val resolved = AtomicBoolean(false)
+        fun resolveOnce(rotated: Boolean, transitionId: Int) {
+            if (resolved.compareAndSet(false, true)) {
+                call.resolve(
+                    JSObject()
+                        .put("rotated", rotated)
+                        .put("transitionId", transitionId),
+                )
+            }
+        }
+
+        val act = activity
+        if (act == null) {
+            resolveOnce(false, 0)
+            return
+        }
+
+        act.runOnUiThread {
+            val window = act.window
+            if (window == null) {
+                resolveOnce(false, 0)
+                return@runOnUiThread
+            }
+
+            // Lock deep dark window & WebView surface before rotation so no white gap can ever bleed through
+            window.setBackgroundDrawable(ColorDrawable(FluidTransitionCurtainView.BASE_DARK_COLOR))
+            bridge?.webView?.setBackgroundColor(FluidTransitionCurtainView.BASE_DARK_COLOR)
+
+            val swDp = act.resources.configuration.smallestScreenWidthDp
+            val applyNativeOrientation = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val lp = window.attributes
+                    lp.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+                    window.attributes = lp
+                }
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (targetLandscape) {
+                    isLandscapeStageActive = true
+                    syncWindowKeepScreenOn(window)
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    isLandscapeStageActive = false
+                    syncWindowKeepScreenOn(window)
+                    act.requestedOrientation = TabletOrientationPolicy.exitLandscapeStageOrientationFor(swDp)
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+                ViewCompat.requestApplyInsets(window.decorView)
+            }
+
+            val currentIsLandscape =
+                act.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val willChangeOrientation = TabletOrientationPolicy.willRotationChange(
+                currentIsLandscape = currentIsLandscape,
+                targetLandscape = targetLandscape,
+                smallestScreenWidthDp = swDp,
+            )
+            val decor = window.decorView as? ViewGroup
+
+            // Skip unnecessary curtain fade when no physical rotation will occur (e.g., tablet already free-rotated)
+            if (!useCurtain || decor == null || (!willChangeOrientation && orientationCurtainView == null)) {
+                applyNativeOrientation()
+                resolveOnce(willChangeOrientation, 0)
+                return@runOnUiThread
+            }
+
+            val tid = orientationTransitionSeq.incrementAndGet()
+            pendingOrientationResolver?.invoke()
+            pendingOrientationResolver = { resolveOnce(false, 0) }
+            curtainAutoDismissRunnable?.let { uiHandler.removeCallbacks(it) }
+            curtainAutoDismissRunnable = null
+
+            val curtain = orientationCurtainView ?: FluidTransitionCurtainView(act).also { created ->
+                created.alpha = 0f
+                decor.addView(
+                    created,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+                orientationCurtainView = created
+            }
+            if (curtain.parent !== decor) {
+                (curtain.parent as? ViewGroup)?.removeView(curtain)
+                decor.addView(
+                    curtain,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+            curtain.bringToFront()
+            curtain.setFluidColors(rawColors)
+
+            val scheduleFailSafeDismiss = {
+                val guard = Runnable { dismissOrientationCurtainLocked(tid) }
+                curtainAutoDismissRunnable = guard
+                uiHandler.postDelayed(guard, autoDismissMs)
+            }
+
+            val commitRotationAfterOpaqueFrame = {
+                pendingOrientationResolver = null
+                if (orientationTransitionSeq.get() == tid) {
+                    applyNativeOrientation()
+                    scheduleFailSafeDismiss()
+                    resolveOnce(true, tid)
+                } else {
+                    resolveOnce(false, 0)
+                }
+            }
+
+            curtain.animate().cancel()
+            if (curtain.alpha >= 0.99f) {
+                curtain.alpha = 1f
+                // Ensure the updated opaque fluid curtain is committed on a VSync before OS rotation snapshot
+                curtain.postOnAnimation { commitRotationAfterOpaqueFrame() }
+            } else {
+                curtain.animate()
+                    .alpha(1f)
+                    .setDuration(110L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .withEndAction {
+                        if (orientationTransitionSeq.get() == tid) {
+                            curtain.alpha = 1f
+                            curtain.postOnAnimation { commitRotationAfterOpaqueFrame() }
+                        } else {
+                            resolveOnce(false, 0)
+                        }
+                    }
+                    .start()
+            }
+        }
+    }
+
+    @PluginMethod
+    fun completeOrientationTransition(call: PluginCall) {
+        val transitionId = call.getInt("transitionId") ?: 0
+        val act = activity
+        if (act == null) {
+            call.resolve(JSObject().put("dismissed", false))
+            return
+        }
+        act.runOnUiThread {
+            val currentSeq = orientationTransitionSeq.get()
+            if (transitionId != 0 && transitionId != currentSeq) {
+                call.resolve(JSObject().put("dismissed", false))
+                return@runOnUiThread
+            }
+            dismissOrientationCurtainLocked(transitionId)
+            call.resolve(JSObject().put("dismissed", true))
+        }
+    }
+
+    @PluginMethod
+    fun checkLockScreenOverlayPermission(call: PluginCall) {
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(context)
+        } else {
+            true
+        }
+        call.resolve(JSObject().put("granted", granted))
+    }
+
+    @PluginMethod
+    fun openLockScreenPermissionSettings(call: PluginCall) {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}"),
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                call.resolve(JSObject().put("opened", true))
+            } catch (_: Exception) {
+                call.resolve(JSObject().put("opened", false))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun getDesktopLyricsConfig(call: PluginCall) {
+        val cfg = DesktopLyricsOverlayManager.readConfig(context.applicationContext)
+        call.resolve(
+            JSObject()
+                .put("enabled", cfg.enabled)
+                .put("locked", cfg.locked)
+                .put("dualLine", cfg.dualLine)
+                .put("fontSize", cfg.fontSize)
+                .put("colorPreset", cfg.colorPreset)
+                .put("style", cfg.style)
+                .put("showInForeground", cfg.showInForeground)
+                .put("posY", cfg.posY)
+                .put("hasPermission", DesktopLyricsOverlayManager.hasOverlayPermission(context.applicationContext)),
+        )
+    }
+
+    @PluginMethod
+    fun setDesktopLyricsConfig(call: PluginCall) {
+        val enabled = if (call.data.has("enabled")) call.getBoolean("enabled") else null
+        val locked = if (call.data.has("locked")) call.getBoolean("locked") else null
+        val dualLine = if (call.data.has("dualLine")) call.getBoolean("dualLine") else null
+        val fontSize = if (call.data.has("fontSize")) call.getString("fontSize") else null
+        val colorPreset = if (call.data.has("colorPreset")) call.getString("colorPreset") else null
+        val style = if (call.data.has("style")) call.getString("style") else null
+        val showInForeground = if (call.data.has("showInForeground")) call.getBoolean("showInForeground") else null
+
+        val (cfg, needsPermission) = DesktopLyricsOverlayManager.updateConfig(
+            context = context.applicationContext,
+            enabled = enabled,
+            locked = locked,
+            dualLine = dualLine,
+            fontSize = fontSize,
+            colorPreset = colorPreset,
+            style = style,
+            showInForeground = showInForeground,
+        )
+        call.resolve(
+            JSObject()
+                .put("enabled", cfg.enabled)
+                .put("locked", cfg.locked)
+                .put("dualLine", cfg.dualLine)
+                .put("fontSize", cfg.fontSize)
+                .put("colorPreset", cfg.colorPreset)
+                .put("style", cfg.style)
+                .put("showInForeground", cfg.showInForeground)
+                .put("posY", cfg.posY)
+                .put("needsOverlayPermission", needsPermission),
+        )
+    }
+
+    @PluginMethod
+    fun unlockDesktopLyrics(call: PluginCall) {
+        DesktopLyricsOverlayManager.setLocked(context.applicationContext, false)
+        call.resolve(JSObject().put("unlocked", true))
+    }
+
+    @PluginMethod
+    fun previewDesktopLyrics(call: PluginCall) {
+        val durationMs = (call.getInt("durationMs") ?: 5000).coerceIn(2000, 12000).toLong()
+        val shown = DesktopLyricsOverlayManager.previewForDuration(context.applicationContext, durationMs)
+        call.resolve(
+            JSObject()
+                .put("shown", shown)
+                .put("needsOverlayPermission", !shown && !DesktopLyricsOverlayManager.hasOverlayPermission(context.applicationContext)),
+        )
+    }
+
+    @PluginMethod
+    fun setHapticsEnabled(call: PluginCall) {
+        val enabled = call.getBoolean("enabled") ?: true
+        setHapticsEnabledPref(context.applicationContext, enabled)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun haptic(call: PluginCall) {
+        if (!isHapticsEnabled(context.applicationContext)) {
+            call.resolve()
+            return
+        }
+        val style = call.getString("style") ?: "light"
+        activity?.runOnUiThread {
+            val view = activity.window?.decorView ?: return@runOnUiThread
+            val constant = when (style) {
+                "selection" -> HapticFeedbackConstants.CLOCK_TICK
+                "medium" -> HapticFeedbackConstants.CONTEXT_CLICK
+                "heavy" -> HapticFeedbackConstants.LONG_PRESS
+                "success" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HapticFeedbackConstants.CONFIRM
+                } else {
+                    HapticFeedbackConstants.KEYBOARD_TAP
+                }
+                else -> HapticFeedbackConstants.KEYBOARD_TAP
+            }
+            @Suppress("DEPRECATION")
+            view.performHapticFeedback(constant, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun moveToBackground(call: PluginCall) {
+        activity?.runOnUiThread {
+            activity.moveTaskToBack(true)
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun exitApp(call: PluginCall) {
+        activity?.runOnUiThread {
+            try {
+                activity.finishAffinity()
+            } catch (_: Exception) {
+                activity.finish()
+            }
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun getLaunchFlags(call: PluginCall) {
+        val pkgInfo = try {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        } catch (_: Exception) {
+            null
+        }
+        // Version queries from mounted children can precede App.vue's launch request.
+        // Only the application bootstrap may consume the one-shot flags and intents.
+        val consumeLaunch = call.getBoolean("consumeLaunch") == true
+        val coldStart = consumeLaunch && (activity as? MainActivity)?.consumeColdStart() == true
+        val openNowPlaying = consumeLaunch && pendingOpenNowPlaying
+        val deepLink = if (consumeLaunch) pendingDeepLink else ""
+        val openPluginId = if (consumeLaunch) pendingOpenPluginId else ""
+        if (consumeLaunch) {
+            pendingOpenNowPlaying = false
+            pendingDeepLink = ""
+            pendingOpenPluginId = ""
+        }
+
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo?.longVersionCode?.toInt() ?: BuildConfig.VERSION_CODE
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo?.versionCode ?: BuildConfig.VERSION_CODE
+        }
+        val formFactor = DeviceFormFactorDetector.detect(context)
+        call.resolve(
+            JSObject()
+                .put("coldStart", coldStart)
+                .put("openNowPlaying", openNowPlaying)
+                .put("pendingDeepLink", deepLink)
+                .put("pendingOpenPluginId", openPluginId)
+                .put("playbackServiceActive", com.xhd2005.puretone.player.EchoPlaybackService.isWarmResumeEligible())
+                .put("versionName", pkgInfo?.versionName ?: BuildConfig.VERSION_NAME)
+                .put("versionCode", versionCode)
+                .put("detectedFormFactor", formFactor.formFactor)
+                .put("detectedFormFactorReason", formFactor.reason)
+                .put("isUltraWide", formFactor.isUltraWide),
+        )
+    }
+
+    @PluginMethod
+    fun checkNotificationPermission(call: PluginCall) {
+        val systemEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        call.resolve(
+            JSObject()
+                .put("granted", systemEnabled && runtimeGranted)
+                .put("systemEnabled", systemEnabled)
+                .put("runtimeGranted", runtimeGranted),
+        )
+    }
+
+    @PluginMethod
+    fun requestNotificationPermission(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            call.resolve(JSObject().put("granted", NotificationManagerCompat.from(context).areNotificationsEnabled()))
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            call.resolve(JSObject().put("granted", true))
+        } else {
+            requestPermissionForAlias("notifications", call, "notificationsPermissionCallback")
+        }
+    }
+
+    @PermissionCallback
+    private fun notificationsPermissionCallback(call: PluginCall) {
+        val granted = getPermissionState("notifications") == PermissionState.GRANTED
+        call.resolve(JSObject().put("granted", granted))
+    }
+
+    private fun isLocalAudioPermissionGranted(): Boolean {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @PluginMethod
+    fun checkLocalAudioPermission(call: PluginCall) {
+        call.resolve(
+            JSObject()
+                .put("granted", isLocalAudioPermissionGranted())
+                .put("apiLevel", Build.VERSION.SDK_INT),
+        )
+    }
+
+    @PluginMethod
+    fun requestLocalAudioPermission(call: PluginCall) {
+        if (isLocalAudioPermissionGranted()) {
+            call.resolve(JSObject().put("granted", true))
+            return
+        }
+        val alias = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            "audioMedia"
+        } else {
+            "legacyStorage"
+        }
+        requestPermissionForAlias(alias, call, "localAudioPermissionCallback")
+    }
+
+    @PermissionCallback
+    private fun localAudioPermissionCallback(call: PluginCall) {
+        call.resolve(JSObject().put("granted", isLocalAudioPermissionGranted()))
+    }
+
+    private fun isMicrophonePermissionGranted(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @PluginMethod
+    fun startAudioMatchCapture(call: PluginCall) {
+        if (!isMicrophonePermissionGranted()) {
+            requestPermissionForAlias("microphone", call, "audioMatchMicPermissionCallback")
+            return
+        }
+        startAudioMatchCaptureInternal(call)
+    }
+
+    @PermissionCallback
+    private fun audioMatchMicPermissionCallback(call: PluginCall) {
+        val granted = isMicrophonePermissionGranted()
+        if (!granted) {
+            call.resolve(
+                JSObject()
+                    .put("granted", false)
+                    .put("permissionGranted", false)
+                    .put("started", false)
+                    .put("error", "未获得麦克风录音权限"),
+            )
+            return
+        }
+        startAudioMatchCaptureInternal(call)
+    }
+
+    private fun startAudioMatchCaptureInternal(call: PluginCall) {
+        val maxDurationMs = call.getInt("maxDurationMs") ?: 12_000
+        val background = call.getBoolean("background", false) ?: false
+        val floatingCapsule = call.getBoolean("floatingCapsule", false) ?: false
+        val ok = audioMatchRecorder.start(maxDurationMs)
+        var backgroundStarted = false
+        if (ok && background) {
+            try {
+                AudioMatchForegroundService.startForegroundCapture(
+                    context = context.applicationContext,
+                    maxDurationMs = maxDurationMs,
+                    showCapsule = floatingCapsule,
+                )
+                backgroundStarted = true
+            } catch (_: Exception) {
+                backgroundStarted = false
+            }
+        }
+        call.resolve(
+            JSObject()
+                .put("granted", true)
+                .put("permissionGranted", true)
+                .put("started", ok)
+                .put("sampleRate", AudioMatchRecorder.SAMPLE_RATE)
+                .put("backgroundActive", backgroundStarted),
+        )
+    }
+
+    @PluginMethod
+    fun getAudioMatchSnapshot(call: PluginCall) {
+        val includePcm = call.getBoolean("includePcm", true) ?: true
+        val snap = audioMatchRecorder.snapshot(includePcm = includePcm)
+        call.resolve(
+            JSObject()
+                .put("pcmBase64", snap.pcmBase64)
+                .put("bytesCount", snap.bytesCount)
+                .put("durationMs", snap.durationMs)
+                .put("level", snap.level)
+                .put("active", snap.isRecording)
+                .put("isRecording", snap.isRecording),
+        )
+    }
+
+    @PluginMethod
+    fun stopAudioMatchCapture(call: PluginCall) {
+        AudioMatchForegroundService.stopCapture(context.applicationContext)
+        call.resolve(JSObject().put("stopped", true))
+    }
+
+    @PluginMethod
+    fun notifyAudioMatchResult(call: PluginCall) {
+        val title = call.getString("title")?.trim().orEmpty()
+        val artist = call.getString("artist")?.trim().orEmpty()
+        if (title.isNotEmpty()) {
+            AudioMatchForegroundService.notifyMatchResult(context.applicationContext, title, artist)
+        }
+        call.resolve(JSObject().put("ok", title.isNotEmpty()))
+    }
+
+    @PluginMethod
+    fun setAudioMatchOrbVisible(call: PluginCall) {
+        val visible = call.getBoolean("visible", false) ?: false
+        val appCtx = context.applicationContext
+        val hasPerm = AudioMatchOrbManager.hasOverlayPermission(appCtx)
+        val ok = AudioMatchOrbManager.setVisible(appCtx, visible)
+        call.resolve(
+            JSObject()
+                .put("ok", ok)
+                .put("visible", AudioMatchOrbManager.isPersistentVisible())
+                .put("hasPermission", hasPerm),
+        )
+    }
+
+    @PluginMethod
+    fun updateAudioMatchOrbState(call: PluginCall) {
+        val phase = call.getString("phase")?.trim().orEmpty().ifEmpty { "idle" }
+        val title = call.getString("title")?.trim().orEmpty()
+        val artist = call.getString("artist")?.trim().orEmpty()
+        val hash = call.getString("hash")?.trim().orEmpty()
+        val durationMs = (call.getInt("durationMs")?.toLong() ?: call.getDouble("durationMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+        val message = call.getString("message")?.trim().orEmpty()
+        AudioMatchOrbManager.updateState(
+            context = context.applicationContext,
+            phaseRaw = phase,
+            title = title,
+            artist = artist,
+            hash = hash,
+            durationMs = durationMs,
+            message = message,
+        )
+        call.resolve(JSObject().put("ok", true))
+    }
+
+    @PluginMethod
+    fun pickLocalAudioFolder(call: PluginCall) {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+                )
+            }
+            startActivityForResult(call, intent, "handlePickLocalAudioFolder")
+        } catch (_: Exception) {
+            call.resolve(JSObject().put("cancelled", true))
+        }
+    }
+
+    @ActivityCallback
+    private fun handlePickLocalAudioFolder(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val treeUri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || treeUri == null) {
+            call.resolve(JSObject().put("cancelled", true))
+            return
+        }
+        try {
+            val flags = result.data?.flags ?: 0
+            val rwFlags = flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                if (rwFlags != 0) rwFlags else Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        } catch (_: Exception) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            } catch (_: Exception) {
+            }
+        }
+
+        val docId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (_: Exception) {
+            ""
+        }
+        val (relPath, label) = parseSafTreeDocumentId(docId)
+        val uriStr = treeUri.toString()
+        persistSafFolderGrant(context.applicationContext, uriStr, relPath, label)
+
+        call.resolve(
+            JSObject()
+                .put("cancelled", false)
+                .put("treeUri", uriStr)
+                .put("path", relPath)
+                .put("label", label),
+        )
+    }
+
+    @PluginMethod
+    fun pickLocalAudioFiles(call: PluginCall) {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "audio/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                putExtra(
+                    Intent.EXTRA_MIME_TYPES,
+                    arrayOf(
+                        "audio/*",
+                        "audio/mpeg",
+                        "audio/flac",
+                        "audio/x-flac",
+                        "audio/wav",
+                        "audio/x-wav",
+                        "audio/mp4",
+                        "audio/m4a",
+                        "audio/ogg",
+                        "audio/aac",
+                        "application/ogg",
+                    ),
+                )
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+                )
+            }
+            startActivityForResult(call, intent, "handlePickLocalAudioFiles")
+        } catch (_: Exception) {
+            call.resolve(JSObject().put("cancelled", true).put("paths", JSArray()))
+        }
+    }
+
+    @ActivityCallback
+    private fun handlePickLocalAudioFiles(call: PluginCall?, result: ActivityResult) {
+        if (call == null) return
+        val data = result.data
+        if (result.resultCode != Activity.RESULT_OK || data == null) {
+            call.resolve(JSObject().put("cancelled", true).put("paths", JSArray()))
+            return
+        }
+        val uris = ArrayList<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) {
+            data.data?.let { uris.add(it) }
+        }
+        val paths = JSArray()
+        for (u in uris) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    u,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            } catch (_: Exception) {
+            }
+            paths.put(u.toString())
+        }
+        call.resolve(
+            JSObject()
+                .put("cancelled", paths.length() == 0)
+                .put("paths", paths),
+        )
+    }
+
+    @PluginMethod
+    fun probeUploadAudioFile(call: PluginCall) {
+        val rawUri = call.getString("uri")?.trim().orEmpty()
+        if (rawUri.isEmpty()) {
+            call.reject("Missing uri")
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val maxBytes = 100L * 1024L * 1024L
+                val supportedExts = setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "ape", "wma", "opus")
+                val parsedUri = Uri.parse(rawUri)
+                val isFileScheme = parsedUri.scheme.isNullOrEmpty() || parsedUri.scheme.equals("file", ignoreCase = true)
+
+                var fileName = ""
+                var sizeBytes = -1L
+
+                if (isFileScheme) {
+                    val file = File(if (parsedUri.scheme == "file") (parsedUri.path ?: rawUri) else rawUri)
+                    if (!file.isFile) {
+                        call.reject("文件不存在或无法访问")
+                        return@execute
+                    }
+                    fileName = file.name
+                    sizeBytes = file.length()
+                } else {
+                    context.contentResolver.query(
+                        parsedUri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )?.use { c ->
+                        if (c.moveToFirst()) {
+                            val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                            if (nameIdx >= 0) fileName = c.getString(nameIdx).orEmpty()
+                            if (sizeIdx >= 0 && !c.isNull(sizeIdx)) sizeBytes = c.getLong(sizeIdx)
+                        }
+                    }
+                    if (fileName.isBlank()) {
+                        fileName = parsedUri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "audio.mp3"
+                    }
+                }
+
+                val ext = fileName.substringAfterLast('.', "").lowercase()
+                val supported = supportedExts.contains(ext)
+                var title = fileName.substringBeforeLast('.', fileName)
+                var artist = ""
+                var album = ""
+                var durationMs = 0L
+                var bitrateKbps = 0
+
+                if (supported && (sizeBytes < 0L || sizeBytes <= maxBytes)) {
+                    val mmr = MediaMetadataRetriever()
+                    try {
+                        if (isFileScheme) {
+                            mmr.setDataSource(if (parsedUri.scheme == "file") (parsedUri.path ?: rawUri) else rawUri)
+                        } else {
+                            mmr.setDataSource(context, parsedUri)
+                        }
+                        mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }?.let { title = it }
+                        mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim()?.takeIf { it.isNotEmpty() }?.let { artist = it }
+                        mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()?.takeIf { it.isNotEmpty() }?.let { album = it }
+                        durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        val rawBr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull() ?: 0L
+                        bitrateKbps = if (rawBr > 10000L) (rawBr / 1000L).toInt() else rawBr.toInt()
+                    } catch (_: Exception) {
+                    } finally {
+                        try { mmr.release() } catch (_: Exception) {}
+                    }
+                }
+
+                var md5Hex = ""
+                var countedBytes = 0L
+                var exceeded = sizeBytes > maxBytes
+                if (supported && !exceeded) {
+                    val input = if (isFileScheme) {
+                        FileInputStream(if (parsedUri.scheme == "file") (parsedUri.path ?: rawUri) else rawUri)
+                    } else {
+                        context.contentResolver.openInputStream(parsedUri)
+                    } ?: run {
+                        call.reject("无法读取所选音频文件流")
+                        return@execute
+                    }
+                    input.use { stream ->
+                        val digest = MessageDigest.getInstance("MD5")
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = stream.read(buf)
+                            if (read <= 0) break
+                            countedBytes += read
+                            if (countedBytes > maxBytes) {
+                                exceeded = true
+                                break
+                            }
+                            digest.update(buf, 0, read)
+                        }
+                        if (!exceeded) {
+                            md5Hex = digest.digest().joinToString("") { "%02x".format(it) }
+                        }
+                    }
+                    if (sizeBytes <= 0L) sizeBytes = countedBytes
+                }
+
+                val tooLarge = exceeded || sizeBytes <= 0L || sizeBytes > maxBytes
+                call.resolve(
+                    JSObject()
+                        .put("path", rawUri)
+                        .put("fileName", fileName)
+                        .put("ext", ext)
+                        .put("sizeBytes", sizeBytes.coerceAtLeast(0L))
+                        .put("md5", md5Hex)
+                        .put("title", title)
+                        .put("artist", artist)
+                        .put("album", album)
+                        .put("durationMs", durationMs)
+                        .put("bitrateKbps", bitrateKbps)
+                        .put("tooLarge", tooLarge)
+                        .put("supported", supported),
+                )
+            } catch (e: Exception) {
+                call.reject("读取文件元信息失败: ${e.message}", e)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun readAudioFileSliceBase64(call: PluginCall) {
+        val rawUri = call.getString("uri")?.trim().orEmpty()
+        val offset = (call.getDouble("offset")?.toLong() ?: call.getInt("offset")?.toLong() ?: 0L).coerceAtLeast(0L)
+        val length = (call.getInt("length") ?: (1024 * 1024)).coerceIn(1, 4 * 1024 * 1024)
+        if (rawUri.isEmpty()) {
+            call.reject("Missing uri")
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val parsedUri = Uri.parse(rawUri)
+                val isFileScheme = parsedUri.scheme.isNullOrEmpty() || parsedUri.scheme.equals("file", ignoreCase = true)
+                val outBuf = ByteArray(length)
+                var totalRead = 0
+                var eof = false
+
+                if (isFileScheme) {
+                    val file = File(if (parsedUri.scheme == "file") (parsedUri.path ?: rawUri) else rawUri)
+                    val fileLen = file.length()
+                    if (offset >= fileLen) {
+                        call.resolve(JSObject().put("base64", "").put("bytesRead", 0).put("eof", true))
+                        return@execute
+                    }
+                    FileInputStream(file).use { fis ->
+                        fis.channel.position(offset)
+                        while (totalRead < length) {
+                            val n = fis.read(outBuf, totalRead, length - totalRead)
+                            if (n <= 0) {
+                                eof = true
+                                break
+                            }
+                            totalRead += n
+                        }
+                    }
+                    if (offset + totalRead >= fileLen) eof = true
+                } else {
+                    var readViaPfd = false
+                    try {
+                        context.contentResolver.openFileDescriptor(parsedUri, "r")?.use { pfd ->
+                            val statSize = pfd.statSize
+                            if (statSize >= 0L && offset >= statSize) {
+                                call.resolve(JSObject().put("base64", "").put("bytesRead", 0).put("eof", true))
+                                return@execute
+                            }
+                            FileInputStream(pfd.fileDescriptor).use { fis ->
+                                fis.channel.position(offset)
+                                while (totalRead < length) {
+                                    val n = fis.read(outBuf, totalRead, length - totalRead)
+                                    if (n <= 0) {
+                                        eof = true
+                                        break
+                                    }
+                                    totalRead += n
+                                }
+                            }
+                            if (statSize >= 0L && offset + totalRead >= statSize) eof = true
+                            readViaPfd = true
+                        }
+                    } catch (_: Exception) {
+                        readViaPfd = false
+                        totalRead = 0
+                        eof = false
+                    }
+                    if (!readViaPfd) {
+                        val stream = context.contentResolver.openInputStream(parsedUri)
+                            ?: run {
+                                call.reject("无法打开音频文件流")
+                                return@execute
+                            }
+                        stream.use { s ->
+                            var remainingSkip = offset
+                            val skipScratch = ByteArray(64 * 1024)
+                            while (remainingSkip > 0L) {
+                                val skipped = s.skip(remainingSkip)
+                                if (skipped > 0L) {
+                                    remainingSkip -= skipped
+                                } else {
+                                    val r = s.read(skipScratch, 0, minOf(skipScratch.size.toLong(), remainingSkip).toInt())
+                                    if (r <= 0) {
+                                        eof = true
+                                        break
+                                    }
+                                    remainingSkip -= r
+                                }
+                            }
+                            if (!eof) {
+                                while (totalRead < length) {
+                                    val n = s.read(outBuf, totalRead, length - totalRead)
+                                    if (n <= 0) {
+                                        eof = true
+                                        break
+                                    }
+                                    totalRead += n
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val encoded = if (totalRead > 0) Base64.encodeToString(outBuf, 0, totalRead, Base64.NO_WRAP) else ""
+                call.resolve(
+                    JSObject()
+                        .put("base64", encoded)
+                        .put("bytesRead", totalRead)
+                        .put("eof", eof),
+                )
+            } catch (e: Exception) {
+                call.reject("读取音频分片失败: ${e.message}", e)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun scanUploadFolderPaths(call: PluginCall) {
+        val rawTreeUri = call.getString("treeUri")?.trim().orEmpty()
+        if (rawTreeUri.isEmpty()) {
+            call.reject("Missing treeUri")
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val maxBytes = 100L * 1024L * 1024L
+                val supportedExts = setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "ape", "wma", "opus")
+                val treeUri = Uri.parse(rawTreeUri)
+                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val paths = JSArray()
+                var skippedTooLarge = 0
+                var skippedUnsupported = 0
+
+                val queue = ArrayDeque<String>()
+                queue.add(rootDocId)
+                var visitedDirs = 0
+
+                while (queue.isNotEmpty() && paths.length() < 300 && visitedDirs < 80) {
+                    val dirDocId = queue.removeFirst()
+                    visitedDirs += 1
+                    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirDocId)
+                    context.contentResolver.query(
+                        childrenUri,
+                        arrayOf(
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                            DocumentsContract.Document.COLUMN_MIME_TYPE,
+                            DocumentsContract.Document.COLUMN_SIZE,
+                        ),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                        while (cursor.moveToNext() && paths.length() < 300) {
+                            val childId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else continue
+                            val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                            val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                            val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+                            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                queue.add(childId)
+                                continue
+                            }
+                            val ext = name.substringAfterLast('.', "").lowercase()
+                            if (!supportedExts.contains(ext)) {
+                                skippedUnsupported += 1
+                                continue
+                            }
+                            if (size > maxBytes) {
+                                skippedTooLarge += 1
+                                continue
+                            }
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                            paths.put(docUri.toString())
+                        }
+                    }
+                }
+
+                call.resolve(
+                    JSObject()
+                        .put("paths", paths)
+                        .put("skippedTooLarge", skippedTooLarge)
+                        .put("skippedUnsupported", skippedUnsupported),
+                )
+            } catch (e: Exception) {
+                call.reject("扫描文件夹音频失败: ${e.message}", e)
+            }
+        }
+    }
+
+    @PluginMethod
+    fun scanLocalAudio(call: PluginCall) {
+        val safTreeUris = extractStringList(call.getArray("safTreeUris"))
+        val mediaGranted = isLocalAudioPermissionGranted()
+        if (!mediaGranted && safTreeUris.isEmpty()) {
+            call.resolve(
+                JSObject()
+                    .put("granted", false)
+                    .put("tracks", JSArray())
+                    .put("total", 0)
+                    .put("folders", JSArray()),
+            )
+            return
+        }
+        val minDurationSec = (call.getInt("minDurationSec") ?: 15).coerceIn(0, 600)
+        val limit = (call.getInt("limit") ?: 1500).coerceIn(1, 5000)
+        val excludeRecordings = call.getBoolean("excludeRecordings") ?: true
+        val includeFolders = extractStringList(call.getArray("includeFolders"))
+        val excludeFolders = extractStringList(call.getArray("excludeFolders"))
+
+        ioExecutor.execute {
+            val tracks = JSArray()
+            val folderStats = LinkedHashMap<String, LocalFolderStat>()
+            val seenDedupeKeys = HashSet<String>()
+            var count = 0
+            if (mediaGranted) {
+                try {
+                    val useRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    @Suppress("DEPRECATION")
+                    val pathCol = if (useRelativePath) {
+                        MediaStore.Audio.Media.RELATIVE_PATH
+                    } else {
+                        MediaStore.Audio.Media.DATA
+                    }
+                    val cols = mutableListOf(
+                        MediaStore.Audio.Media._ID,
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST,
+                        MediaStore.Audio.Media.ALBUM,
+                        MediaStore.Audio.Media.DURATION,
+                        MediaStore.Audio.Media.SIZE,
+                        MediaStore.Audio.Media.DISPLAY_NAME,
+                        MediaStore.Audio.Media.MIME_TYPE,
+                        MediaStore.Audio.Media.DATE_ADDED,
+                        MediaStore.Audio.Media.IS_MUSIC,
+                        pathCol,
+                    )
+                    if (useRelativePath) {
+                        @Suppress("DEPRECATION")
+                        cols.add(MediaStore.Audio.Media.DATA)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        cols.add(MediaStore.Audio.Media.IS_ALARM)
+                        cols.add(MediaStore.Audio.Media.IS_NOTIFICATION)
+                        cols.add(MediaStore.Audio.Media.IS_RINGTONE)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        cols.add(MediaStore.Audio.Media.IS_RECORDING)
+                    }
+                    val projection = cols.toTypedArray()
+                    val selection = if (minDurationSec > 0) {
+                        "${MediaStore.Audio.Media.DURATION} >= ?"
+                    } else {
+                        null
+                    }
+                    val selectionArgs = if (minDurationSec > 0) {
+                        arrayOf((minDurationSec * 1000L).toString())
+                    } else {
+                        null
+                    }
+                    val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+
+                    context.contentResolver.query(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        projection,
+                        selection,
+                        selectionArgs,
+                        sortOrder,
+                    )?.use { cursor ->
+                        val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                        val titleIdx = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                        val artistIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+                        val albumIdx = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+                        val durIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+                        val sizeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                        val nameIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+                        val addedIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                        val musicIdx = cursor.getColumnIndex(MediaStore.Audio.Media.IS_MUSIC)
+                        val pathIdx = cursor.getColumnIndex(pathCol)
+                        @Suppress("DEPRECATION")
+                        val legacyDataIdx = if (useRelativePath) cursor.getColumnIndex(MediaStore.Audio.Media.DATA) else -1
+                        val alarmIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_ALARM) else -1
+                        val notifIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_NOTIFICATION) else -1
+                        val ringIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RINGTONE) else -1
+                        val recIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) cursor.getColumnIndex(MediaStore.Audio.Media.IS_RECORDING) else -1
+
+                        val coverDir = File(context.applicationContext.cacheDir, "local_covers").apply { mkdirs() }
+                        val coverExtractDeadline = android.os.SystemClock.elapsedRealtime() + 2800L
+                        var coverFreshExtracted = 0
+
+                        while (cursor.moveToNext()) {
+                            val id = cursor.getLong(idIdx)
+                            val durationMs = if (durIdx >= 0) cursor.getLong(durIdx).coerceAtLeast(0L) else 0L
+                            val sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                            val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                            val mimeType = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+
+                            if (!isEligibleLocalAudio(durationMs, sizeBytes, displayName, mimeType, minDurationSec)) {
+                                continue
+                            }
+
+                            val primaryRawPath = if (pathIdx >= 0) cursor.getString(pathIdx).orEmpty() else ""
+                            val fallbackDataPath = if (legacyDataIdx >= 0) cursor.getString(legacyDataIdx).orEmpty() else ""
+                            val relPath = if (primaryRawPath.isNotBlank()) {
+                                extractRelativeAudioFolderPath(primaryRawPath, useRelativePath)
+                            } else if (fallbackDataPath.isNotBlank()) {
+                                extractRelativeAudioFolderPath(fallbackDataPath, isRelativeColumn = false)
+                            } else {
+                                "根目录"
+                            }
+                            val folder = normalizeLocalAudioFolder(relPath)
+                            val rawArtistPreview = if (artistIdx >= 0) cursor.getString(artistIdx)?.trim().orEmpty() else ""
+                            val isMusicFlag: Boolean? = if (musicIdx >= 0) cursor.getInt(musicIdx) != 0 else null
+                            val systemFlaggedRecording = (alarmIdx >= 0 && cursor.getInt(alarmIdx) == 1) ||
+                                (notifIdx >= 0 && cursor.getInt(notifIdx) == 1) ||
+                                (ringIdx >= 0 && cursor.getInt(ringIdx) == 1) ||
+                                (recIdx >= 0 && cursor.getInt(recIdx) == 1)
+                            val looksRecording = systemFlaggedRecording ||
+                                isRecordingOrSystemAudioPath(
+                                    relFolderPath = relPath,
+                                    displayName = displayName,
+                                    rawArtist = rawArtistPreview,
+                                    isMusicFlag = isMusicFlag,
+                                )
+
+                            val selected = isFolderSelectedByFilter(
+                                relFolderPath = relPath,
+                                displayFolder = folder,
+                                looksLikeRecording = looksRecording,
+                                includeFolders = includeFolders,
+                                excludeFolders = excludeFolders,
+                                excludeRecordings = excludeRecordings,
+                            )
+
+                            val prevStat = folderStats[relPath]
+                            folderStats[relPath] = LocalFolderStat(
+                                displayName = folder,
+                                totalCount = (prevStat?.totalCount ?: 0) + 1,
+                                includedCount = (prevStat?.includedCount ?: 0) + if (selected && count < limit) 1 else 0,
+                                isRecordingLike = (prevStat?.isRecordingLike ?: false) || looksRecording,
+                            )
+
+                            if (count >= limit || !selected) {
+                                continue
+                            }
+
+                            val rawTitle = if (titleIdx >= 0) cursor.getString(titleIdx)?.trim().orEmpty() else ""
+                            val rawArtist = if (artistIdx >= 0) cursor.getString(artistIdx)?.trim().orEmpty() else ""
+                            val rawAlbum = if (albumIdx >= 0) cursor.getString(albumIdx)?.trim().orEmpty() else ""
+                            val dateAdded = if (addedIdx >= 0) cursor.getLong(addedIdx).coerceAtLeast(0L) else 0L
+
+                            val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
+                            val baseNoExt = displayName.substringBeforeLast('.').trim()
+                            val format = inferAudioFormatLabel(displayName, mimeType)
+                            val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
+                            val needsEmbeddedTags = LocalAudioTagParser.isUnknownTagValue(rawArtist) ||
+                                LocalAudioTagParser.isUnknownTagValue(rawAlbum) ||
+                                rawTitle.isEmpty() ||
+                                rawTitle.equals(baseNoExt, ignoreCase = true) ||
+                                LocalAudioTagParser.repairMojibake(rawTitle) != rawTitle ||
+                                LocalAudioTagParser.repairMojibake(rawArtist) != rawArtist
+                            val (coverFilePath, embeddedTags, didExtractFresh) = resolveLocalAudioCoverAndTags(
+                                contentUri = contentUri,
+                                sizeBytes = sizeBytes,
+                                formatHint = format,
+                                coverDir = coverDir,
+                                needTags = needsEmbeddedTags,
+                                allowFreshExtract = coverFreshExtracted < 220 && android.os.SystemClock.elapsedRealtime() < coverExtractDeadline,
+                            )
+                            if (didExtractFresh) coverFreshExtracted += 1
+
+                            val mergedTags = LocalAudioTagParser.mergeBestLocalTags(
+                                mediaStoreTitle = rawTitle,
+                                mediaStoreArtist = rawArtist,
+                                mediaStoreAlbum = rawAlbum,
+                                embedded = embeddedTags,
+                                displayName = displayName,
+                                inferredTitle = inferredTitle,
+                                inferredArtist = inferredArtist,
+                            )
+                            val title = mergedTags.title
+                            val artist = mergedTags.artist
+                            val album = mergedTags.album
+                            val resolvedDurationSec = ((if (durationMs > 0L) durationMs else mergedTags.durationMs) / 1000L).toInt()
+
+                            seenDedupeKeys.add(buildLocalAudioDedupeKey(relPath, displayName, sizeBytes))
+                            val trackObj = JSObject()
+                                .put("id", "local_$id")
+                                .put("mediaStoreId", id)
+                                .put("contentUri", contentUri)
+                                .put("title", title)
+                                .put("artist", artist)
+                                .put("album", album)
+                                .put("duration", resolvedDurationSec)
+                                .put("sizeBytes", sizeBytes)
+                                .put("fileName", displayName)
+                                .put("folder", folder)
+                                .put("relativePath", relPath)
+                                .put("mimeType", mimeType)
+                                .put("format", format)
+                                .put("dateAdded", dateAdded)
+                            if (coverFilePath.isNotEmpty()) {
+                                trackObj.put("coverFilePath", coverFilePath)
+                            }
+                            tracks.put(trackObj)
+                            count += 1
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Return partial/empty gracefully on OEM MediaStore quirks
+                }
+            }
+
+            // Hybrid non-blocking SAF supplemental scan (handles .nomedia / external SD / MediaStore misses)
+            val resolvedSafUris = LinkedHashSet<String>(safTreeUris)
+            if (includeFolders.isNotEmpty()) {
+                val persisted = loadPersistedSafGrants(context.applicationContext)
+                for (grant in persisted) {
+                    val gPath = grant.second
+                    if (includeFolders.any { inc ->
+                            val cleanInc = inc.replace('\\', '/').trim().trim('/')
+                            cleanInc.isNotEmpty() &&
+                                (gPath.equals(cleanInc, ignoreCase = true) || gPath.startsWith("$cleanInc/", ignoreCase = true))
+                        }
+                    ) {
+                        resolvedSafUris.add(grant.first)
+                    }
+                }
+            }
+            if (resolvedSafUris.isNotEmpty() && count < limit) {
+                count = appendSafTreeTracks(
+                    safUris = resolvedSafUris.toList(),
+                    limit = limit,
+                    currentCount = count,
+                    tracks = tracks,
+                    folderStats = folderStats,
+                    seenDedupeKeys = seenDedupeKeys,
+                    excludeRecordings = excludeRecordings,
+                    excludeFolders = excludeFolders,
+                )
+            }
+
+            val foldersArr = JSArray()
+            folderStats.entries
+                .sortedByDescending { it.value.totalCount }
+                .forEach { (relPath, info) ->
+                    foldersArr.put(
+                        JSObject()
+                            .put("name", info.displayName)
+                            .put("path", relPath)
+                            .put("count", info.totalCount)
+                            .put("includedCount", info.includedCount)
+                            .put("isRecordingLike", info.isRecordingLike)
+                            .put("isRecommendedMusic", !info.isRecordingLike && isRecommendedMusicFolder(relPath)),
+                    )
+                }
+
+            call.resolve(
+                JSObject()
+                    .put("granted", true)
+                    .put("tracks", tracks)
+                    .put("total", tracks.length())
+                    .put("folders", foldersArr),
+            )
+        }
+    }
+
+    private fun appendSafTreeTracks(
+        safUris: List<String>,
+        limit: Int,
+        currentCount: Int,
+        tracks: JSArray,
+        folderStats: LinkedHashMap<String, LocalFolderStat>,
+        seenDedupeKeys: HashSet<String>,
+        excludeRecordings: Boolean,
+        excludeFolders: List<String>,
+    ): Int {
+        var count = currentCount
+        var safAdded = 0
+        val safMaxAdded = 600
+        val safMaxDepth = 4
+        val deadlineMs = android.os.SystemClock.elapsedRealtime() + 3500L
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+
+        for (rawUri in safUris) {
+            if (count >= limit || safAdded >= safMaxAdded) break
+            if (android.os.SystemClock.elapsedRealtime() > deadlineMs) break
+            val treeUri = try {
+                Uri.parse(rawUri)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val rootDocId = try {
+                DocumentsContract.getTreeDocumentId(treeUri)
+            } catch (_: Exception) {
+                continue
+            }
+            val (baseRelPath, _) = parseSafTreeDocumentId(rootDocId)
+            val queue = ArrayDeque<Triple<String, String, Int>>()
+            queue.addLast(Triple(rootDocId, baseRelPath, 0))
+
+            while (queue.isNotEmpty() && count < limit && safAdded < safMaxAdded) {
+                if (android.os.SystemClock.elapsedRealtime() > deadlineMs) break
+                val (docId, curRelPath, depth) = queue.removeFirst()
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                try {
+                    context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                        val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                        while (cursor.moveToNext() && count < limit && safAdded < safMaxAdded) {
+                            if (android.os.SystemClock.elapsedRealtime() > deadlineMs) break
+                            val childDocId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else ""
+                            if (childDocId.isEmpty()) continue
+                            val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                            val mimeType = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                            val sizeBytes = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                            val lastMod = if (modIdx >= 0) cursor.getLong(modIdx).coerceAtLeast(0L) else 0L
+
+                            if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                if (depth < safMaxDepth && !displayName.startsWith(".")) {
+                                    val subRel = if (curRelPath == "根目录") displayName else "$curRelPath/$displayName"
+                                    val subDisplay = normalizeLocalAudioFolder(subRel)
+                                    val subIsRecording = isRecordingOrSystemAudioPath(subRel, null)
+                                    if (!isFolderSelectedByFilter(
+                                            relFolderPath = subRel,
+                                            displayFolder = subDisplay,
+                                            looksLikeRecording = subIsRecording,
+                                            includeFolders = emptyList(),
+                                            excludeFolders = excludeFolders,
+                                            excludeRecordings = excludeRecordings,
+                                        )
+                                    ) {
+                                        continue
+                                    }
+                                    queue.addLast(Triple(childDocId, subRel, depth + 1))
+                                }
+                                continue
+                            }
+
+                            if (!isEligibleLocalAudio(0L, sizeBytes, displayName, mimeType, minDurationSec = 0)) {
+                                continue
+                            }
+
+                            val folderDisplay = normalizeLocalAudioFolder(curRelPath)
+                            val looksRecording = isRecordingOrSystemAudioPath(curRelPath, displayName)
+                            val allowedByFilter = isFolderSelectedByFilter(
+                                relFolderPath = curRelPath,
+                                displayFolder = folderDisplay,
+                                looksLikeRecording = looksRecording,
+                                includeFolders = emptyList(),
+                                excludeFolders = excludeFolders,
+                                excludeRecordings = excludeRecordings,
+                            )
+                            val dedupeKey = buildLocalAudioDedupeKey(curRelPath, displayName, sizeBytes)
+                            if (!seenDedupeKeys.add(dedupeKey)) {
+                                continue
+                            }
+
+                            val prevStat = folderStats[curRelPath]
+                            folderStats[curRelPath] = LocalFolderStat(
+                                displayName = folderDisplay,
+                                totalCount = (prevStat?.totalCount ?: 0) + 1,
+                                includedCount = (prevStat?.includedCount ?: 0) + if (allowedByFilter) 1 else 0,
+                                isRecordingLike = (prevStat?.isRecordingLike ?: false) || looksRecording,
+                            )
+                            if (!allowedByFilter) {
+                                continue
+                            }
+
+                            val (inferredTitle, inferredArtist) = inferTitleArtistFromFileName(displayName)
+                            val format = inferAudioFormatLabel(displayName, mimeType)
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId).toString()
+                            val safCoverDir = File(context.applicationContext.cacheDir, "local_covers").apply { mkdirs() }
+                            val (safCoverPath, safEmbedded, _) = resolveLocalAudioCoverAndTags(
+                                contentUri = docUri,
+                                sizeBytes = sizeBytes,
+                                formatHint = format,
+                                coverDir = safCoverDir,
+                                needTags = true,
+                                allowFreshExtract = safAdded < 160 && android.os.SystemClock.elapsedRealtime() < deadlineMs,
+                            )
+                            val safMerged = LocalAudioTagParser.mergeBestLocalTags(
+                                mediaStoreTitle = "",
+                                mediaStoreArtist = "",
+                                mediaStoreAlbum = "",
+                                embedded = safEmbedded,
+                                displayName = displayName,
+                                inferredTitle = inferredTitle,
+                                inferredArtist = inferredArtist,
+                            )
+
+                            val safTrackObj = JSObject()
+                                .put("id", "saf_${dedupeKey.hashCode()}")
+                                .put("contentUri", docUri)
+                                .put("title", safMerged.title)
+                                .put("artist", safMerged.artist)
+                                .put("album", safMerged.album.ifEmpty { folderDisplay })
+                                .put("duration", (safMerged.durationMs / 1000L).toInt())
+                                .put("sizeBytes", sizeBytes)
+                                .put("fileName", displayName)
+                                .put("folder", folderDisplay)
+                                .put("relativePath", curRelPath)
+                                .put("mimeType", mimeType)
+                                .put("format", format)
+                                .put("dateAdded", lastMod / 1000L)
+                            if (safCoverPath.isNotEmpty()) {
+                                safTrackObj.put("coverFilePath", safCoverPath)
+                            }
+                            tracks.put(safTrackObj)
+                            count += 1
+                            safAdded += 1
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return count
+    }
+
+    private fun readCachedAudioTags(tagsFile: File): ExtractedAudioTags? {
+        if (!tagsFile.isFile || tagsFile.length() <= 2L) return null
+        return runCatching {
+            val obj = JSONObject(tagsFile.readText(Charsets.UTF_8))
+            ExtractedAudioTags(
+                title = obj.optString("title", ""),
+                artist = obj.optString("artist", ""),
+                album = obj.optString("album", ""),
+                durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L),
+            )
+        }.getOrNull()
+    }
+
+    private fun writeCachedAudioTags(tagsFile: File, tags: ExtractedAudioTags) {
+        runCatching {
+            val obj = JSONObject()
+                .put("title", tags.title)
+                .put("artist", tags.artist)
+                .put("album", tags.album)
+                .put("durationMs", tags.durationMs)
+            tagsFile.writeText(obj.toString(), Charsets.UTF_8)
+        }
+    }
+
+    private fun resolveLocalAudioCoverAndTags(
+        contentUri: String,
+        sizeBytes: Long,
+        formatHint: String,
+        coverDir: File,
+        needTags: Boolean,
+        allowFreshExtract: Boolean,
+    ): Triple<String, ExtractedAudioTags?, Boolean> {
+        if (contentUri.isBlank()) return Triple("", null, false)
+        val key = sha256Hex("${contentUri}_${sizeBytes}".toByteArray(Charsets.UTF_8)).take(20)
+        val imgFile = File(coverDir, "$key.jpg")
+        val missFile = File(coverDir, "$key.none")
+        val tagsFile = File(coverDir, "$key.tags.json")
+
+        val hasCachedCover = imgFile.isFile && imgFile.length() > 128L
+        val coverKnown = hasCachedCover || missFile.isFile
+        val cachedTags = readCachedAudioTags(tagsFile)
+        val tagsKnown = !needTags || cachedTags != null
+
+        if (coverKnown && tagsKnown) {
+            return Triple(if (hasCachedCover) imgFile.absolutePath else "", cachedTags, false)
+        }
+        if (!allowFreshExtract) {
+            return Triple(if (hasCachedCover) imgFile.absolutePath else "", cachedTags, false)
+        }
+
+        val uri = try {
+            Uri.parse(contentUri)
+        } catch (_: Exception) {
+            return Triple(if (hasCachedCover) imgFile.absolutePath else "", cachedTags, false)
+        }
+
+        var bmp: Bitmap? = null
+        var extractedTitle = ""
+        var extractedArtist = ""
+        var extractedAlbum = ""
+        var extractedDurMs = 0L
+
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context.applicationContext, uri)
+            if (!coverKnown) {
+                val embedded = retriever.embeddedPicture
+                if (embedded != null && embedded.size > 64) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(embedded, 0, embedded.size, bounds)
+                    var sample = 1
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                    while (maxDim / sample > 480) {
+                        sample *= 2
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    bmp = BitmapFactory.decodeByteArray(embedded, 0, embedded.size, decodeOpts)
+                }
+            }
+            if (!tagsKnown || !coverKnown) {
+                extractedTitle = LocalAudioTagParser.repairMojibake(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                )
+                val rawArt = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?.takeIf { !LocalAudioTagParser.isUnknownTagValue(it) }
+                    ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                extractedArtist = LocalAudioTagParser.repairMojibake(rawArt)
+                extractedAlbum = LocalAudioTagParser.repairMojibake(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                )
+                extractedDurMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+
+        // Direct ID3v2 / FLAC VorbisComment binary fallback when MediaMetadataRetriever misses embedded tags
+        var finalTags = ExtractedAudioTags(
+            title = extractedTitle,
+            artist = extractedArtist,
+            album = extractedAlbum,
+            durationMs = extractedDurMs,
+        )
+        if (LocalAudioTagParser.isUnknownTagValue(finalTags.title) ||
+            LocalAudioTagParser.isUnknownTagValue(finalTags.artist) ||
+            LocalAudioTagParser.isUnknownTagValue(finalTags.album)
+        ) {
+            val direct = LocalAudioTagParser.parseEmbeddedTagsFromUri(context.applicationContext, contentUri, formatHint)
+            if (direct != null) {
+                finalTags = ExtractedAudioTags(
+                    title = if (!LocalAudioTagParser.isUnknownTagValue(finalTags.title)) finalTags.title else direct.title,
+                    artist = if (!LocalAudioTagParser.isUnknownTagValue(finalTags.artist)) finalTags.artist else direct.artist,
+                    album = if (!LocalAudioTagParser.isUnknownTagValue(finalTags.album)) finalTags.album else direct.album,
+                    durationMs = finalTags.durationMs.takeIf { it > 0L } ?: direct.durationMs,
+                )
+            }
+        }
+        writeCachedAudioTags(tagsFile, finalTags)
+
+        var resolvedCoverPath = if (hasCachedCover) imgFile.absolutePath else ""
+        if (!coverKnown) {
+            if (bmp == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    bmp = context.applicationContext.contentResolver.loadThumbnail(uri, Size(320, 320), null)
+                } catch (_: Exception) {
+                }
+            }
+            if (bmp == null) {
+                try {
+                    missFile.createNewFile()
+                } catch (_: Exception) {
+                }
+            } else {
+                try {
+                    val scaled = if (bmp.width > 320 || bmp.height > 320) {
+                        val ratio = 320f / maxOf(bmp.width, bmp.height).toFloat()
+                        val w = (bmp.width * ratio).toInt().coerceAtLeast(1)
+                        val h = (bmp.height * ratio).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(bmp, w, h, true).also {
+                            if (it !== bmp) bmp.recycle()
+                        }
+                    } else {
+                        bmp
+                    }
+                    val tmpFile = File(coverDir, "$key.tmp")
+                    FileOutputStream(tmpFile).use { fos ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                    }
+                    scaled.recycle()
+                    if (imgFile.exists()) imgFile.delete()
+                    if (!tmpFile.renameTo(imgFile)) {
+                        tmpFile.copyTo(imgFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    resolvedCoverPath = imgFile.absolutePath
+                } catch (_: Exception) {
+                    try {
+                        bmp.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+        return Triple(resolvedCoverPath, finalTags, true)
+    }
+
+    @PluginMethod
+    fun isIgnoringBatteryOptimizations(call: PluginCall) {
+        val ignored = try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+        } catch (_: Exception) {
+            false
+        }
+        call.resolve(JSObject().put("ignored", ignored))
+    }
+
+    @PluginMethod
+    fun openBatteryOptimizationSettings(call: PluginCall) {
+        try {
+            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+                call.resolve(JSObject().put("opened", true))
+            } catch (_: Exception) {
+                call.resolve(JSObject().put("opened", false))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun openAppNotificationSettings(call: PluginCall) {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                }
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (_: Exception) {
+            call.resolve(JSObject().put("opened", false))
+        }
+    }
+
+    @PluginMethod
+    fun getSnapshotCacheStats(call: PluginCall) {
+        var totalBytes = 0L
+        var playlistCount = 0
+        try {
+            val sql = """
+                SELECT k, LENGTH(CAST(v AS BLOB)) AS sz
+                FROM kv_store
+                WHERE k LIKE 'playlist.snap.v1:%'
+                   OR k LIKE 'playlists.list.v1:%'
+                   OR k LIKE 'daily.recommend.v1:%'
+                   OR k LIKE 'playlist.covers.%'
+            """.trimIndent()
+            dbHelper.readableDatabase.rawQuery(sql, null).use { c ->
+                while (c.moveToNext()) {
+                    val key = c.getString(0) ?: ""
+                    totalBytes += c.getLong(1).coerceAtLeast(0L)
+                    if (key.startsWith("playlist.snap.v1:")) {
+                        playlistCount += 1
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        call.resolve(
+            JSObject()
+                .put("usedBytes", totalBytes)
+                .put("playlistCount", playlistCount),
+        )
+    }
+
+    @PluginMethod
+    fun clearSnapshotCache(call: PluginCall) {
+        val cleared = try {
+            dbHelper.writableDatabase.delete(
+                "kv_store",
+                "k LIKE 'playlist.snap.v1:%' OR k LIKE 'playlists.list.v1:%' OR k LIKE 'daily.recommend.v1:%' OR k LIKE 'playlist.covers.%'",
+                null,
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+        call.resolve(JSObject().put("cleared", cleared))
+    }
+
+    @PluginMethod
+    fun openAppDetailsSettings(call: PluginCall) {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (_: Exception) {
+            call.resolve(JSObject().put("opened", false))
+        }
+    }
+
+    @PluginMethod
+    fun openExternalUrl(call: PluginCall) {
+        val url = call.getString("url")?.trim() ?: ""
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            call.resolve(JSObject().put("opened", false))
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            call.resolve(JSObject().put("opened", true))
+        } catch (_: Exception) {
+            call.resolve(JSObject().put("opened", false))
+        }
+    }
+
+    @PluginMethod
+    fun cancelUpdateDownload(call: PluginCall) {
+        updateDownloadCancelled.set(true)
+        try {
+            activeUpdateCall.getAndSet(null)?.cancel()
+        } catch (_: Exception) {
+        }
+        call.resolve(JSObject().put("cancelled", true))
+    }
+
+    @PluginMethod
+    fun downloadAndInstallApk(call: PluginCall) {
+        val expectedSha256 = call.getString("expectedSha256")?.trim()?.lowercase().orEmpty()
+        val expectedSizeBytes = (call.getData().optLong("expectedSizeBytes", 0L)).coerceAtLeast(0L)
+        val candidateList = mutableListOf<Pair<String, String>>()
+        val rawCandidates = call.getArray("candidates")
+        if (rawCandidates != null) {
+            for (i in 0 until rawCandidates.length()) {
+                val obj = rawCandidates.optJSONObject(i) ?: continue
+                val u = obj.optString("url", "").trim()
+                val lbl = obj.optString("label", "").trim().ifEmpty { "线路 ${i + 1}" }
+                if (isUpdateCandidateAllowed(u, expectedSha256)) {
+                    candidateList.add(u to lbl)
+                }
+            }
+        }
+        val fallbackUrl = call.getString("url")?.trim() ?: ""
+        if (candidateList.isEmpty() && isUpdateCandidateAllowed(fallbackUrl, expectedSha256)) {
+            candidateList.add(fallbackUrl to "GitHub")
+        }
+        if (candidateList.isEmpty()) {
+            call.resolve(
+                JSObject()
+                    .put("started", false)
+                    .put("message", "更新地址须为 HTTPS，且非 GitHub 镜像须具备有效 SHA-256 完整性校验"),
+            )
+            return
+        }
+        val rawName = call.getString("fileName")?.trim().orEmpty()
+        val safeName = if (rawName.endsWith(".apk", ignoreCase = true)) {
+            rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        } else {
+            "MELUNE-update.apk"
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            try {
+                val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(permIntent)
+            } catch (_: Exception) {
+                // ignore
+            }
+            call.resolve(
+                JSObject()
+                    .put("started", false)
+                    .put("needsInstallPermission", true)
+                    .put("message", "请先开启「允许安装未知应用」，返回后再点击立即安装"),
+            )
+            return
+        }
+
+        if (!updateDownloadInProgress.compareAndSet(false, true)) {
+            call.resolve(
+                JSObject()
+                    .put("started", false)
+                    .put("message", "更新包正在下载中，请稍候"),
+            )
+            return
+        }
+
+        updateDownloadCancelled.set(false)
+        call.resolve(JSObject().put("started", true).put("needsInstallPermission", false))
+
+        updateExecutor.execute {
+            val updatesDir = File(context.cacheDir, "updates")
+            if (!updatesDir.exists()) updatesDir.mkdirs()
+            val apkFile = File(updatesDir, safeName)
+            var lastError = "所有更新线路均暂不可达，请稍后重试或点击浏览器加速下载"
+
+            try {
+                for ((idx, pair) in candidateList.withIndex()) {
+                    if (updateDownloadCancelled.get()) break
+                    val (targetUrl, nodeLabel) = pair
+                    if (apkFile.exists()) apkFile.delete()
+                    notifyUpdateProgress(0L, expectedSizeBytes, if (idx == 0) 2 else 4, false, nodeLabel, null)
+
+                    try {
+                        val req = Request.Builder()
+                            .url(targetUrl)
+                            .header("User-Agent", "MELUNE-Android/${BuildConfig.VERSION_NAME}")
+                            .header("Accept-Encoding", "identity")
+                            .build()
+                        val httpCall = updateHttpClient.newCall(req)
+                        activeUpdateCall.set(httpCall)
+                        val downloadedOk = httpCall.execute().use { res ->
+                            if (!res.isSuccessful) {
+                                lastError = "$nodeLabel 失败（HTTP ${res.code}）"
+                                return@use false
+                            }
+                            val body = res.body ?: run {
+                                lastError = "$nodeLabel 响应为空"
+                                return@use false
+                            }
+                            val contentLen = body.contentLength().coerceAtLeast(0L)
+                            val total = if (contentLen > 0L) contentLen else expectedSizeBytes
+                            var downloaded = 0L
+                            var lastEmit = 0L
+                            val startedAt = System.currentTimeMillis()
+                            val buf = ByteArray(16 * 1024)
+                            val headerBytes = ByteArray(4)
+                            var headerRead = 0
+                            val shaDigest = MessageDigest.getInstance("SHA-256")
+                            notifyUpdateProgress(0L, total, 2, false, nodeLabel, null)
+
+                            body.byteStream().use { input ->
+                                FileOutputStream(apkFile).use { out ->
+                                    while (true) {
+                                        if (updateDownloadCancelled.get()) {
+                                            return@use false
+                                        }
+                                        val read = input.read(buf)
+                                        if (read == -1) break
+                                        if (headerRead < 4) {
+                                            val copyLen = minOf(read, 4 - headerRead)
+                                            System.arraycopy(buf, 0, headerBytes, headerRead, copyLen)
+                                            headerRead += copyLen
+                                            if (headerRead == 4 && !isValidApkHeader(headerBytes)) {
+                                                lastError = "$nodeLabel 返回非 APK 内容，正在切换线路"
+                                                return@use false
+                                            }
+                                        }
+                                        out.write(buf, 0, read)
+                                        shaDigest.update(buf, 0, read)
+                                        downloaded += read
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastEmit >= 150L) {
+                                            lastEmit = now
+                                            val elapsedMs = (now - startedAt).coerceAtLeast(1L)
+                                            val speedBps = (downloaded * 1000L) / elapsedMs
+                                            val pct = if (total > 0L) {
+                                                ((downloaded * 100L) / total).toInt().coerceIn(2, 99)
+                                            } else {
+                                                minOf(92, 6 + (downloaded / (512L * 1024L)).toInt())
+                                            }
+                                            notifyUpdateProgress(downloaded, total, pct, false, nodeLabel, null, speedBps, false)
+                                        }
+                                    }
+                                    out.flush()
+                                }
+                            }
+
+                            if (updateDownloadCancelled.get()) {
+                                return@use false
+                            }
+                            if (headerRead < 4 || !isValidApkHeader(headerBytes) || downloaded < 1024L * 100L) {
+                                lastError = "$nodeLabel 安装包不完整，正在切换线路"
+                                return@use false
+                            }
+                            if (isValidSha256Hex(expectedSha256)) {
+                                val actualSha = shaDigest.digest().joinToString("") { "%02x".format(it) }
+                                if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
+                                    lastError = "$nodeLabel 完整性校验失败，正在切换安全线路"
+                                    return@use false
+                                }
+                            }
+
+                            val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
+                            val finalSpeed = (downloaded * 1000L) / elapsedMs
+                            notifyUpdateProgress(downloaded, total.coerceAtLeast(downloaded), 100, true, nodeLabel, null, finalSpeed, false)
+                            true
+                        }
+
+                        if (updateDownloadCancelled.get()) {
+                            if (apkFile.exists()) apkFile.delete()
+                            notifyUpdateProgress(0L, expectedSizeBytes, 0, false, nodeLabel, null, 0L, true)
+                            return@execute
+                        }
+
+                        if (downloadedOk) {
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+                            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(installIntent)
+                            return@execute
+                        }
+                    } catch (e: Exception) {
+                        if (updateDownloadCancelled.get()) {
+                            if (apkFile.exists()) apkFile.delete()
+                            notifyUpdateProgress(0L, expectedSizeBytes, 0, false, nodeLabel, null, 0L, true)
+                            return@execute
+                        }
+                        lastError = "$nodeLabel 连接失败：${e.message ?: "超时"}"
+                    } finally {
+                        activeUpdateCall.set(null)
+                        if (!apkFile.exists() || apkFile.length() < 1024L * 100L || updateDownloadCancelled.get()) {
+                            apkFile.delete()
+                        }
+                    }
+                }
+
+                if (apkFile.exists()) apkFile.delete()
+                if (updateDownloadCancelled.get()) {
+                    notifyUpdateProgress(0L, expectedSizeBytes, 0, false, null, null, 0L, true)
+                } else {
+                    notifyUpdateProgress(0L, 0L, 0, false, null, lastError, 0L, false)
+                }
+            } finally {
+                activeUpdateCall.set(null)
+                updateDownloadInProgress.set(false)
+            }
+        }
+    }
+
+    private fun notifyUpdateProgress(
+        downloadedBytes: Long,
+        totalBytes: Long,
+        percent: Int,
+        done: Boolean,
+        sourceLabel: String?,
+        error: String?,
+        speedBytesPerSec: Long = 0L,
+        cancelled: Boolean = false,
+    ) {
+        val obj = JSObject()
+            .put("downloadedBytes", downloadedBytes)
+            .put("totalBytes", totalBytes)
+            .put("percent", percent)
+            .put("done", done)
+            .put("speedBytesPerSec", speedBytesPerSec)
+            .put("cancelled", cancelled)
+        if (!sourceLabel.isNullOrBlank()) obj.put("sourceLabel", sourceLabel)
+        if (!error.isNullOrBlank()) obj.put("error", error)
+        notifyListeners("updateDownloadProgress", obj)
+    }
+
+    private fun cleanupLegacyNotificationChannels() {
+        try {
+            val intent = Intent().setComponent(
+                ComponentName(context.packageName, "com.xhd2005.puretone.plugins.VipReminderReceiver"),
+            )
+            val pi = PendingIntent.getBroadcast(
+                context,
+                LEGACY_REMINDER_ALARM_REQ_CODE,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (pi != null) {
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                alarmManager.cancel(pi)
+                pi.cancel()
+            }
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(LEGACY_REMINDER_NOTIFICATION_ID)
+            nm.cancel(LEGACY_ISLAND_NOTIFICATION_ID)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                for (channelId in EchoPlaybackService.LEGACY_NOTIFICATION_CHANNELS) {
+                    nm.deleteNotificationChannel(channelId)
+                }
+            }
+        } catch (_: Exception) {
+            // non-fatal legacy cleanup
+        }
+    }
+
+    @PluginMethod
+    fun copyToClipboard(call: PluginCall) {
+        val text = call.getString("text") ?: ""
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("听屿", text))
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun isWeChatInstalled(call: PluginCall) {
+        call.resolve(JSObject().put("installed", isPackageInstalled(WECHAT_PKG)))
+    }
+
+    @PluginMethod
+    fun launchKugouWithQr(call: PluginCall) {
+        val rawB64 = call.getString("base64Image")?.trim() ?: ""
+        ioExecutor.execute {
+            val saved = if (rawB64.isNotEmpty()) {
+                val cleanB64 = rawB64.substringAfter("base64,", rawB64)
+                try {
+                    val bytes = Base64.decode(cleanB64, Base64.DEFAULT)
+                    saveImageToGallery(bytes, "puretone_kugou_qr_${System.currentTimeMillis()}.png", "image/png")
+                } catch (_: Exception) {
+                    false
+                }
+            } else {
+                false
+            }
+
+            val targetPkg = when {
+                isPackageInstalled(KUGOU_LITE_PKG) -> KUGOU_LITE_PKG
+                isPackageInstalled(KUGOU_MAIN_PKG) -> KUGOU_MAIN_PKG
+                else -> null
+            }
+
+            if (targetPkg == null) {
+                call.resolve(
+                    JSObject()
+                        .put("launched", false)
+                        .put("savedToGallery", saved)
+                        .put("appName", "")
+                        .put("message", if (saved) "二维码已存至相册首张，未检测到酷狗客户端" else "未检测到酷狗客户端"),
+                )
+                return@execute
+            }
+
+            val appLabel = if (targetPkg == KUGOU_LITE_PKG) "酷狗概念版" else "酷狗音乐"
+            val launched = try {
+                val launchIntent = context.packageManager.getLaunchIntentForPackage(targetPkg)
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(launchIntent)
+                    true
+                } else {
+                    false
+                }
+            } catch (_: Exception) {
+                false
+            }
+
+            call.resolve(
+                JSObject()
+                    .put("launched", launched)
+                    .put("savedToGallery", saved)
+                    .put("appName", appLabel)
+                    .put("message", if (launched) "已存相册首张并打开$appLabel，点扫一扫选取相册即可登录" else "无法唤起$appLabel"),
+            )
+        }
+    }
+
+    @PluginMethod
+    fun launchWeChatScanWithQr(call: PluginCall) {
+        val rawB64 = call.getString("base64Image")?.trim() ?: ""
+        if (rawB64.isEmpty()) {
+            call.reject("Missing base64Image")
+            return
+        }
+        ioExecutor.execute {
+            val cleanB64 = rawB64.substringAfter("base64,", rawB64)
+            val bytes = try {
+                Base64.decode(cleanB64, Base64.DEFAULT)
+            } catch (e: Exception) {
+                call.reject("Invalid base64 image", e)
+                return@execute
+            }
+
+            val saved = saveImageToGallery(bytes, "puretone_wx_login_${System.currentTimeMillis()}.jpg", "image/jpeg")
+
+            if (!isPackageInstalled(WECHAT_PKG)) {
+                call.resolve(
+                    JSObject()
+                        .put("launched", false)
+                        .put("savedToGallery", saved)
+                        .put("message", "未检测到微信客户端"),
+                )
+                return@execute
+            }
+
+            val launched = try {
+                val scanIntent = Intent().apply {
+                    component = ComponentName(WECHAT_PKG, "com.tencent.mm.ui.LauncherUI")
+                    action = Intent.ACTION_VIEW
+                    putExtra("LauncherUI.From.Scaner.Shortcut", true)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                context.startActivity(scanIntent)
+                true
+            } catch (_: Exception) {
+                try {
+                    val launchIntent = context.packageManager.getLaunchIntentForPackage(WECHAT_PKG)
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(launchIntent)
+                        true
+                    } else {
+                        false
+                    }
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            call.resolve(
+                JSObject()
+                    .put("launched", launched)
+                    .put("savedToGallery", saved)
+                    .put("message", if (launched) "已保存至相册首张并打开微信" else "无法唤起微信"),
+            )
+        }
+    }
+
+    @PluginMethod
+    fun saveImageToGallery(call: PluginCall) {
+        val rawB64 = call.getString("base64Image")?.trim() ?: ""
+        if (rawB64.isEmpty()) {
+            call.reject("Missing base64Image")
+            return
+        }
+        val rawName = call.getString("fileName")?.trim().takeIf { !it.isNullOrBlank() }
+            ?: "MELUNE_Poster_${System.currentTimeMillis()}.png"
+        ioExecutor.execute {
+            val cleanB64 = rawB64.substringAfter("base64,", rawB64)
+            val bytes = try {
+                Base64.decode(cleanB64, Base64.DEFAULT)
+            } catch (e: Exception) {
+                call.reject("Invalid base64 image", e)
+                return@execute
+            }
+            val safeName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val mime = if (safeName.endsWith(".jpg", true) || safeName.endsWith(".jpeg", true)) "image/jpeg" else "image/png"
+            val saved = saveImageToGallery(bytes, safeName, mime)
+            call.resolve(JSObject().put("saved", saved))
+        }
+    }
+
+    @PluginMethod
+    fun shareImage(call: PluginCall) {
+        val rawB64 = call.getString("base64Image")?.trim() ?: ""
+        if (rawB64.isEmpty()) {
+            call.reject("Missing base64Image")
+            return
+        }
+        val title = call.getString("title")?.trim().takeIf { !it.isNullOrBlank() } ?: "分享歌词海报"
+        ioExecutor.execute {
+            val cleanB64 = rawB64.substringAfter("base64,", rawB64)
+            val bytes = try {
+                Base64.decode(cleanB64, Base64.DEFAULT)
+            } catch (e: Exception) {
+                call.reject("Invalid base64 image", e)
+                return@execute
+            }
+            try {
+                val shareDir = File(context.cacheDir, "share").apply { if (!exists()) mkdirs() }
+                val cacheFile = File(shareDir, "puretone_share_poster.png")
+                cacheFile.writeBytes(bytes)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(shareIntent, title).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+                call.resolve(JSObject().put("launched", true))
+            } catch (e: Exception) {
+                call.resolve(JSObject().put("launched", false).put("message", e.message ?: "无法调起系统分享"))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun shareQrToWeChat(call: PluginCall) {
+        val rawB64 = call.getString("base64Image")?.trim() ?: ""
+        if (rawB64.isEmpty()) {
+            call.reject("Missing base64Image")
+            return
+        }
+        ioExecutor.execute {
+            val cleanB64 = rawB64.substringAfter("base64,", rawB64)
+            val bytes = try {
+                Base64.decode(cleanB64, Base64.DEFAULT)
+            } catch (e: Exception) {
+                call.reject("Invalid base64 image", e)
+                return@execute
+            }
+
+            try {
+                val shareDir = File(context.cacheDir, "share").apply { if (!exists()) mkdirs() }
+                val cacheFile = File(shareDir, "wx_login_qr.jpg")
+                cacheFile.writeBytes(bytes)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", cacheFile)
+
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/jpeg"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+
+                if (isPackageInstalled(WECHAT_PKG)) {
+                    try {
+                        val wxDirect = Intent(shareIntent).apply {
+                            component = ComponentName(WECHAT_PKG, "com.tencent.mm.ui.tools.ShareImgUI")
+                        }
+                        context.startActivity(wxDirect)
+                        call.resolve(JSObject().put("launched", true).put("message", "已唤起微信分享，请发给文件传输助手并长按识别"))
+                        return@execute
+                    } catch (_: Exception) {
+                        // Fallback to generic chooser
+                    }
+                }
+
+                val chooser = Intent.createChooser(shareIntent, "发送到微信完成授权").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+                call.resolve(JSObject().put("launched", true).put("message", "请选择微信发送并长按识别登录"))
+            } catch (e: Exception) {
+                call.resolve(JSObject().put("launched", false).put("message", "唤起微信分享失败：${e.message}"))
+            }
+        }
+    }
+
+    private fun isPackageInstalled(pkg: String): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(pkg, 0)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun saveImageToGallery(bytes: ByteArray, fileName: String, mimeType: String): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/MELUNE")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+                resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                true
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "MELUNE")
+                if (!dir.exists()) dir.mkdirs()
+                val file = File(dir, fileName)
+                file.writeBytes(bytes)
+                MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(mimeType), null)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @PluginMethod
+    fun cancelAudioDownload(call: PluginCall) {
+        val taskId = call.getString("taskId")?.trim().orEmpty()
+        if (taskId.isNotEmpty()) {
+            cancelledDownloadIds.add(taskId)
+            activeDownloadCalls.remove(taskId)?.cancel()
+        }
+        call.resolve(JSObject().put("cancelled", true))
+    }
+
+    @PluginMethod
+    fun downloadAudioFile(call: PluginCall) {
+        val taskId = call.getString("taskId")?.trim().orEmpty().ifEmpty { "dl_${System.currentTimeMillis()}" }
+        val url = call.getString("url")?.trim().orEmpty()
+        if (url.isEmpty()) {
+            call.reject("Missing audio download url")
+            return
+        }
+        val headersObj = call.getObject("headers")
+        val rawBaseName = call.getString("baseFileName")?.trim().orEmpty()
+        val ext = call.getString("ext")?.trim()?.lowercase().orEmpty().replace(".", "")
+            .takeIf { it in setOf("mp3", "flac", "ogg", "m4a", "wav", "aac") } ?: "mp3"
+        val baseFileName = AudioTagWriter.sanitizeFileName(rawBaseName, "MELUNE_${System.currentTimeMillis()}")
+        val fullFileName = "$baseFileName.$ext"
+        val rawSubfolder = call.getString("subfolder")?.trim().orEmpty()
+            .replace('\\', '/')
+            .split('/')
+            .map { AudioTagWriter.sanitizeFileName(it, "") }
+            .filter { it.isNotEmpty() }
+            .joinToString("/")
+        val safTreeUriStr = call.getString("safTreeUri")?.trim().orEmpty()
+        val skipExisting = call.getBoolean("skipExisting") ?: true
+        val embedTags = call.getBoolean("embedTags") ?: true
+        val title = call.getString("title")?.trim().orEmpty()
+        val artist = call.getString("artist")?.trim().orEmpty()
+        val album = call.getString("album")?.trim().orEmpty()
+        val coverUrl = call.getString("coverUrl")?.trim().orEmpty()
+        val lyricsText = call.getString("lyricsText")?.trim().orEmpty()
+        val writeLrc = call.getBoolean("writeLrc") ?: true
+        val lrcContent = call.getString("lrcContent")?.trim().orEmpty()
+
+        cancelledDownloadIds.remove(taskId)
+
+        downloadExecutor.execute {
+            val cacheDir = File(context.cacheDir, "melune-downloads").apply { mkdirs() }
+            val tempFile = File(cacheDir, "${AudioTagWriter.sanitizeFileName(taskId)}.part")
+            try {
+                // 1. Check skipExisting
+                if (skipExisting) {
+                    val existing = findExistingAudioTarget(safTreeUriStr, rawSubfolder, fullFileName)
+                    if (existing != null) {
+                        call.resolve(
+                            JSObject()
+                                .put("skipped", true)
+                                .put("savedPath", existing.first)
+                                .put("contentUri", existing.second)
+                                .put("bytesWritten", 0)
+                                .put("tagged", false)
+                                .put("lrcWritten", false),
+                        )
+                        return@execute
+                    }
+                }
+
+                // 2. Stream HTTP GET to temp .part file with 250ms throttled progress events
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", DOWNLOAD_UA)
+                headersObj?.keys()?.forEach { key ->
+                    val v = headersObj.getString(key)
+                    if (!v.isNullOrBlank()) reqBuilder.header(key, v)
+                }
+
+                val httpCall = updateHttpClient.newCall(reqBuilder.build())
+                activeDownloadCalls[taskId] = httpCall
+
+                var receivedBytes = 0L
+                var totalBytes = -1L
+                httpCall.execute().use { res ->
+                    if (!res.isSuccessful) {
+                        throw IllegalStateException("HTTP ${res.code} 下载失败")
+                    }
+                    val body = res.body ?: throw IllegalStateException("音频响应体为空")
+                    totalBytes = body.contentLength()
+                    val buf = ByteArray(32 * 1024)
+                    var lastEmitMs = 0L
+                    var speedWindowStart = System.currentTimeMillis()
+                    var speedWindowBytes = 0L
+
+                    body.byteStream().use { input ->
+                        BufferedOutputStream(FileOutputStream(tempFile), 64 * 1024).use { output ->
+                            while (true) {
+                                if (cancelledDownloadIds.contains(taskId)) {
+                                    throw IllegalStateException("下载已取消")
+                                }
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                                receivedBytes += read
+                                speedWindowBytes += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmitMs >= 250L) {
+                                    val elapsedSec = ((now - speedWindowStart).coerceAtLeast(1L)).toDouble() / 1000.0
+                                    val speed = (speedWindowBytes / elapsedSec).toLong()
+                                    emitDownloadProgress(taskId, receivedBytes, totalBytes, speed, "downloading")
+                                    lastEmitMs = now
+                                    if (now - speedWindowStart >= 1500L) {
+                                        speedWindowStart = now
+                                        speedWindowBytes = 0L
+                                    }
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+                }
+                activeDownloadCalls.remove(taskId)
+                if (cancelledDownloadIds.contains(taskId)) {
+                    throw IllegalStateException("下载已取消")
+                }
+
+                emitDownloadProgress(taskId, receivedBytes, totalBytes, 0L, "tagging")
+
+                // 3. Optional cover fetch for embedded artwork
+                var coverBytes: ByteArray? = null
+                if (embedTags && coverUrl.isNotEmpty() && (ext == "mp3" || ext == "flac")) {
+                    coverBytes = fetchCoverBytesCapped(coverUrl, 4 * 1024 * 1024)
+                }
+
+                // 4. Stream-write (with metadata embedding when enabled) to SAF or public MediaStore Music/MELUNE
+                val mimeType = resolveAudioMime(ext)
+                val meta = AudioTagMetadata(title = title, artist = artist, album = album, lyrics = lyricsText)
+                val shouldEmbed = embedTags && (ext == "mp3" || ext == "flac")
+
+                val targetResult = if (safTreeUriStr.isNotEmpty()) {
+                    writeAudioToSafTree(safTreeUriStr, rawSubfolder, fullFileName, mimeType, tempFile, shouldEmbed, ext, meta, coverBytes)
+                } else {
+                    writeAudioToMediaStore(rawSubfolder, fullFileName, mimeType, tempFile, shouldEmbed, ext, meta, coverBytes)
+                }
+
+                // 5. Optional .lrc sidecar
+                var lrcWritten = false
+                if (writeLrc && lrcContent.isNotEmpty()) {
+                    lrcWritten = writeLrcSidecarFile(safTreeUriStr, rawSubfolder, "$baseFileName.lrc", lrcContent)
+                }
+
+                call.resolve(
+                    JSObject()
+                        .put("skipped", false)
+                        .put("savedPath", targetResult.savedPath)
+                        .put("contentUri", targetResult.contentUri)
+                        .put("bytesWritten", targetResult.bytesWritten)
+                        .put("tagged", targetResult.tagged)
+                        .put("lrcWritten", lrcWritten),
+                )
+            } catch (e: Exception) {
+                if (cancelledDownloadIds.contains(taskId)) {
+                    call.reject("下载已取消")
+                } else {
+                    call.reject(e.message ?: "音频下载失败", e)
+                }
+            } finally {
+                activeDownloadCalls.remove(taskId)
+                cancelledDownloadIds.remove(taskId)
+                if (tempFile.exists()) tempFile.delete()
+            }
+        }
+    }
+
+    private data class SavedAudioResult(
+        val savedPath: String,
+        val contentUri: String,
+        val bytesWritten: Long,
+        val tagged: Boolean,
+    )
+
+    private fun emitDownloadProgress(taskId: String, received: Long, total: Long, speed: Long, stage: String) {
+        val data = JSObject()
+            .put("taskId", taskId)
+            .put("receivedBytes", received)
+            .put("totalBytes", total)
+            .put("speedBytesPerSec", speed)
+            .put("stage", stage)
+        notifyListeners("audioDownloadProgress", data)
+    }
+
+    private fun resolveAudioMime(ext: String): String = when (ext) {
+        "flac" -> "audio/flac"
+        "ogg" -> "audio/ogg"
+        "m4a" -> "audio/mp4"
+        "wav" -> "audio/wav"
+        "aac" -> "audio/aac"
+        else -> "audio/mpeg"
+    }
+
+    private fun fetchCoverBytesCapped(coverUrl: String, maxBytes: Int): ByteArray? {
+        return try {
+            val req = Request.Builder().url(coverUrl).header("User-Agent", DOWNLOAD_UA).build()
+            updateHttpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val body = res.body ?: return null
+                val stream = body.byteStream()
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) return null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeTaggedOrRaw(
+        source: File,
+        target: OutputStream,
+        shouldEmbed: Boolean,
+        ext: String,
+        meta: AudioTagMetadata,
+        coverBytes: ByteArray?,
+    ): Boolean {
+        val tagged = if (shouldEmbed && ext == "mp3") {
+            AudioTagWriter.writeMp3WithId3v23(source, target, meta, coverBytes)
+        } else if (shouldEmbed && ext == "flac") {
+            AudioTagWriter.writeFlacWithMetadata(source, target, meta, coverBytes)
+        } else {
+            FileInputStream(source).use { fis ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = fis.read(buf)
+                    if (n <= 0) break
+                    target.write(buf, 0, n)
+                }
+            }
+            false
+        }
+        target.flush()
+        return tagged
+    }
+
+    private fun findSafChildUri(parentDocUri: Uri, treeUri: Uri, targetName: String): Uri? {
+        val parentId = try {
+            DocumentsContract.getDocumentId(parentDocUri)
+        } catch (_: Exception) {
+            return null
+        }
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_SIZE,
+        )
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(nameIdx) ?: continue
+                if (name.equals(targetName, ignoreCase = true)) {
+                    val docId = cursor.getString(idIdx) ?: continue
+                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun resolveOrCreateSafDir(treeUri: Uri, subfolder: String): Uri {
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        var curUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+        if (subfolder.isEmpty()) return curUri
+        for (seg in subfolder.split('/').filter { it.isNotBlank() }) {
+            val existing = findSafChildUri(curUri, treeUri, seg)
+            if (existing != null) {
+                curUri = existing
+            } else {
+                val created = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    curUri,
+                    DocumentsContract.Document.MIME_TYPE_DIR,
+                    seg,
+                ) ?: throw IllegalStateException("无法在所选目录创建子文件夹：$seg")
+                curUri = created
+            }
+        }
+        return curUri
+    }
+
+    private fun findExistingAudioTarget(safTreeUriStr: String, subfolder: String, fullFileName: String): Pair<String, String>? {
+        return try {
+            if (safTreeUriStr.isNotEmpty()) {
+                val treeUri = Uri.parse(safTreeUriStr)
+                val parentUri = resolveOrCreateSafDir(treeUri, subfolder)
+                val hit = findSafChildUri(parentUri, treeUri, fullFileName) ?: return null
+                val (_, label) = parseSafTreeDocumentId(DocumentsContract.getTreeDocumentId(treeUri))
+                val pathLabel = if (subfolder.isNotEmpty()) "$label/$subfolder/$fullFileName" else "$label/$fullFileName"
+                pathLabel to hit.toString()
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val relDir = if (subfolder.isNotEmpty()) "${Environment.DIRECTORY_MUSIC}/MELUNE/$subfolder/" else "${Environment.DIRECTORY_MUSIC}/MELUNE/"
+                val selection = "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND ${MediaStore.Audio.Media.RELATIVE_PATH} = ?"
+                val args = arrayOf(fullFileName, relDir)
+                context.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.SIZE),
+                    selection,
+                    args,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID))
+                        val size = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE))
+                        if (size > 1024L) {
+                            val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                            return@use "$relDir$fullFileName" to uri.toString()
+                        }
+                    }
+                }
+                null
+            } else {
+                @Suppress("DEPRECATION")
+                val baseDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "MELUNE")
+                val dir = if (subfolder.isNotEmpty()) File(baseDir, subfolder) else baseDir
+                val target = File(dir, fullFileName)
+                if (target.exists() && target.length() > 1024L) {
+                    target.absolutePath to Uri.fromFile(target).toString()
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeAudioToSafTree(
+        safTreeUriStr: String,
+        subfolder: String,
+        fullFileName: String,
+        mimeType: String,
+        source: File,
+        shouldEmbed: Boolean,
+        ext: String,
+        meta: AudioTagMetadata,
+        coverBytes: ByteArray?,
+    ): SavedAudioResult {
+        val treeUri = Uri.parse(safTreeUriStr)
+        val dirUri = resolveOrCreateSafDir(treeUri, subfolder)
+        findSafChildUri(dirUri, treeUri, fullFileName)?.let { oldUri ->
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, oldUri)
+            } catch (_: Exception) {
+            }
+        }
+        val docUri = DocumentsContract.createDocument(context.contentResolver, dirUri, mimeType, fullFileName)
+            ?: throw IllegalStateException("无法在所选目录创建音频文件（请重新授权读写权限）")
+        var tagged = false
+        try {
+            context.contentResolver.openOutputStream(docUri, "w")?.use { os ->
+                BufferedOutputStream(os, 64 * 1024).use { bos ->
+                    tagged = writeTaggedOrRaw(source, bos, shouldEmbed, ext, meta, coverBytes)
+                }
+            } ?: throw IllegalStateException("无法写入所选 SAF 文档")
+        } catch (e: Exception) {
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, docUri)
+            } catch (_: Exception) {
+            }
+            throw e
+        }
+        val (_, rootLabel) = parseSafTreeDocumentId(DocumentsContract.getTreeDocumentId(treeUri))
+        val displayPath = if (subfolder.isNotEmpty()) "$rootLabel/$subfolder/$fullFileName" else "$rootLabel/$fullFileName"
+        return SavedAudioResult(
+            savedPath = displayPath,
+            contentUri = docUri.toString(),
+            bytesWritten = source.length(),
+            tagged = tagged,
+        )
+    }
+
+    private fun writeAudioToMediaStore(
+        subfolder: String,
+        fullFileName: String,
+        mimeType: String,
+        source: File,
+        shouldEmbed: Boolean,
+        ext: String,
+        meta: AudioTagMetadata,
+        coverBytes: ByteArray?,
+    ): SavedAudioResult {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relDir = if (subfolder.isNotEmpty()) "${Environment.DIRECTORY_MUSIC}/MELUNE/$subfolder" else "${Environment.DIRECTORY_MUSIC}/MELUNE"
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, fullFileName)
+                put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
+                put(MediaStore.Audio.Media.RELATIVE_PATH, relDir)
+                put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                if (meta.title.isNotEmpty()) put(MediaStore.Audio.Media.TITLE, meta.title)
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore 创建音频记录失败")
+            var tagged = false
+            try {
+                resolver.openOutputStream(uri)?.use { os ->
+                    BufferedOutputStream(os, 64 * 1024).use { bos ->
+                        tagged = writeTaggedOrRaw(source, bos, shouldEmbed, ext, meta, coverBytes)
+                    }
+                } ?: throw IllegalStateException("MediaStore 写入流打开失败")
+                values.clear()
+                values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            } catch (e: Exception) {
+                try {
+                    resolver.delete(uri, null, null)
+                } catch (_: Exception) {
+                }
+                throw e
+            }
+            return SavedAudioResult(
+                savedPath = "$relDir/$fullFileName",
+                contentUri = uri.toString(),
+                bytesWritten = source.length(),
+                tagged = tagged,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val baseDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "MELUNE")
+            val dir = if (subfolder.isNotEmpty()) File(baseDir, subfolder) else baseDir
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, fullFileName)
+            var tagged = false
+            BufferedOutputStream(FileOutputStream(outFile), 64 * 1024).use { bos ->
+                tagged = writeTaggedOrRaw(source, bos, shouldEmbed, ext, meta, coverBytes)
+            }
+            MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf(mimeType), null)
+            return SavedAudioResult(
+                savedPath = outFile.absolutePath,
+                contentUri = Uri.fromFile(outFile).toString(),
+                bytesWritten = outFile.length(),
+                tagged = tagged,
+            )
+        }
+    }
+
+    private fun writeLrcSidecarFile(safTreeUriStr: String, subfolder: String, lrcFileName: String, content: String): Boolean {
+        return try {
+            val lrcBytes = content.toByteArray(StandardCharsets.UTF_8)
+            if (safTreeUriStr.isNotEmpty()) {
+                val treeUri = Uri.parse(safTreeUriStr)
+                val dirUri = resolveOrCreateSafDir(treeUri, subfolder)
+                findSafChildUri(dirUri, treeUri, lrcFileName)?.let { oldUri ->
+                    try {
+                        DocumentsContract.deleteDocument(context.contentResolver, oldUri)
+                    } catch (_: Exception) {
+                    }
+                }
+                val docUri = DocumentsContract.createDocument(context.contentResolver, dirUri, "application/lrc", lrcFileName)
+                    ?: return false
+                context.contentResolver.openOutputStream(docUri, "w")?.use { it.write(lrcBytes) }
+                true
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val relDir = if (subfolder.isNotEmpty()) "${Environment.DIRECTORY_MUSIC}/MELUNE/$subfolder" else "${Environment.DIRECTORY_MUSIC}/MELUNE"
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Files.FileColumns.DISPLAY_NAME, lrcFileName)
+                    put(MediaStore.Files.FileColumns.MIME_TYPE, "text/plain")
+                    put(MediaStore.Files.FileColumns.RELATIVE_PATH, relDir)
+                    put(MediaStore.Files.FileColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Files.getContentUri("external"), values) ?: return false
+                resolver.openOutputStream(uri)?.use { it.write(lrcBytes) }
+                values.clear()
+                values.put(MediaStore.Files.FileColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                true
+            } else {
+                @Suppress("DEPRECATION")
+                val baseDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "MELUNE")
+                val dir = if (subfolder.isNotEmpty()) File(baseDir, subfolder) else baseDir
+                if (!dir.exists()) dir.mkdirs()
+                File(dir, lrcFileName).writeBytes(lrcBytes)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @PluginMethod
+    fun setKeepScreenOn(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        userKeepScreenOnActive = enabled
+        val act = activity
+        if (act == null) {
+            call.resolve(JSObject().put("enabled", isEffectiveKeepScreenOn()))
+            return
+        }
+        act.runOnUiThread {
+            act.window?.let { syncWindowKeepScreenOn(it) }
+            call.resolve(JSObject().put("enabled", isEffectiveKeepScreenOn()))
+        }
+    }
+
+    @PluginMethod
+    fun getDeviceRomInfo(call: PluginCall) {
+        val appCtx = context.applicationContext
+        val rom = DeviceRomDetector.detectDeviceRom(Build.MANUFACTURER, Build.BRAND, Build.DISPLAY)
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryIgnored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pm?.isIgnoringBatteryOptimizations(appCtx.packageName) == true
+        } else {
+            true
+        }
+        call.resolve(
+            JSObject()
+                .put("rom", rom.id)
+                .put("romDisplayName", rom.displayNameCn)
+                .put("manufacturer", Build.MANUFACTURER.orEmpty())
+                .put("brand", Build.BRAND.orEmpty())
+                .put("model", Build.MODEL.orEmpty())
+                .put("sdkInt", Build.VERSION.SDK_INT)
+                .put("batteryOptimizationIgnored", batteryIgnored),
+        )
+    }
+
+    @PluginMethod
+    fun checkOriginPlayer(call: PluginCall) {
+        val resend = call.getBoolean("resend", false) == true
+        OriginPlayer.refresh(context, call.getBoolean("enable")) { status ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val session = EchoPlaybackService.activeService
+                    ?.checkOriginSession(refresh = resend, manual = true)?.name?.lowercase() ?: "idle"
+                call.resolve(
+                    JSObject()
+                        .put("state", status.state.name.lowercase())
+                        .put("session", session)
+                        .put("enabled", status.enabled)
+                        .put("canWrite", status.canWrite)
+                        .put("version", status.version.orEmpty()),
+                )
+            }
+        }
+    }
+
+    @PluginMethod
+    fun openOriginSettings(call: PluginCall) {
+        val intent = if (call.getBoolean("permission", false) == true) {
+            OriginPlayer.permissionIntent(context)
+        } else {
+            OriginPlayer.editorIntent()
+        }
+        val opened = try {
+            activity.startActivity(intent)
+            true
+        } catch (_: RuntimeException) {
+            false
+        }
+        call.resolve(JSObject().put("opened", opened))
+    }
+
+    @PluginMethod
+    fun requestPlaybackTile(call: PluginCall) {
+        fun finish(added: Boolean) = call.resolve(JSObject().put("added", added))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            finish(false)
+            return
+        }
+        val app = context
+        val manager = app.getSystemService(StatusBarManager::class.java)
+        if (manager == null) {
+            finish(false)
+            return
+        }
+        try {
+            manager.requestAddTileService(
+                ComponentName(app, PlaybackTileService::class.java),
+                app.getString(R.string.app_name),
+                Icon.createWithResource(app, R.drawable.ic_widget_play),
+                ContextCompat.getMainExecutor(app),
+            ) { result ->
+                finish(result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+                    result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED)
+            }
+        } catch (_: RuntimeException) {
+            // Some vendor control centers only support adding tiles from their editor.
+            finish(false)
+        }
+    }
+
+    @PluginMethod
+    fun openOemBackgroundSettings(call: PluginCall) {
+        val pkg = context.packageName
+        val rom = DeviceRomDetector.detectDeviceRom(Build.MANUFACTURER, Build.BRAND, Build.DISPLAY)
+        val candidates = mutableListOf<Pair<String, Intent>>()
+
+        when (rom) {
+            DeviceRom.COLOR_OS -> {
+                candidates.add(
+                    "coloros_startup" to Intent().setComponent(
+                        ComponentName(
+                            "com.oplus.battery",
+                            "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity",
+                        ),
+                    ),
+                )
+                candidates.add(
+                    "coloros_autostart" to Intent().setComponent(
+                        ComponentName(
+                            "com.coloros.safecenter",
+                            "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+                        ),
+                    ),
+                )
+                candidates.add(
+                    "oplus_safecenter" to Intent().setComponent(
+                        ComponentName(
+                            "com.oplus.safecenter",
+                            "com.oplus.safecenter.permission.startup.StartupAppListActivity",
+                        ),
+                    ),
+                )
+            }
+            DeviceRom.ORIGIN_OS -> {
+                candidates.add(
+                    "vivo_bg_power" to Intent().setComponent(
+                        ComponentName(
+                            "com.iqoo.powersaving",
+                            "com.iqoo.powersaving.PowerSavingManagerActivity",
+                        ),
+                    ),
+                )
+                candidates.add(
+                    "vivo_permission" to Intent().setComponent(
+                        ComponentName(
+                            "com.vivo.permissionmanager",
+                            "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+                        ),
+                    ),
+                )
+            }
+            DeviceRom.HYPER_OS -> {
+                candidates.add(
+                    "miui_power" to Intent().setComponent(
+                        ComponentName(
+                            "com.miui.powerkeeper",
+                            "com.miui.powerkeeper.ui.HiddenAppsConfigActivity",
+                        ),
+                    ).putExtra("package_name", pkg).putExtra("package_label", "听屿"),
+                )
+                candidates.add(
+                    "miui_autostart" to Intent().setComponent(
+                        ComponentName(
+                            "com.miui.securitycenter",
+                            "com.miui.permcenter.autostart.AutoStartManagementActivity",
+                        ),
+                    ),
+                )
+            }
+            DeviceRom.MAGIC_OS, DeviceRom.HARMONY_EMUI -> {
+                candidates.add(
+                    "honor_startup" to Intent().setComponent(
+                        ComponentName(
+                            "com.hihonor.systemmanager",
+                            "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+                        ),
+                    ),
+                )
+                candidates.add(
+                    "huawei_startup" to Intent().setComponent(
+                        ComponentName(
+                            "com.huawei.systemmanager",
+                            "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+                        ),
+                    ),
+                )
+            }
+            else -> Unit
+        }
+
+        // Universal Android fallback: app info page (where battery -> unrestricted lives on every ROM)
+        candidates.add(
+            "app_details" to Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$pkg"),
+            ),
+        )
+
+        var openedTarget = ""
+        for ((name, intent) in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    openedTarget = name
+                    break
+                }
+            } catch (_: Exception) {
+                // Try next candidate cleanly
+            }
+        }
+        call.resolve(
+            JSObject()
+                .put("opened", openedTarget.isNotEmpty())
+                .put("target", openedTarget),
+        )
+    }
+
+        @PluginMethod
+        fun startLanDiscovery(call: PluginCall) {
+            if (lanDiscoveryRunning.compareAndSet(false, true)) {
+                lanDiscoveryExecutor.execute {
+                    try {
+                        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                        if (wifi != null && lanMulticastLock == null) {
+                            val lock = wifi.createMulticastLock("melune-connect-discovery")
+                            lock.setReferenceCounted(false)
+                            try {
+                                lock.acquire()
+                                lanMulticastLock = lock
+                            } catch (_: Exception) {
+                                // non-fatal on restricted ROMs
+                            }
+                        }
+                        val sock = DatagramSocket(null)
+                        sock.reuseAddress = true
+                        sock.soTimeout = 1500
+                        sock.bind(InetSocketAddress(43827))
+                        lanDiscoverySocket = sock
+                        val buf = ByteArray(2048)
+                        while (lanDiscoveryRunning.get()) {
+                            try {
+                                val pkt = DatagramPacket(buf, buf.size)
+                                sock.receive(pkt)
+                                val text = String(pkt.data, pkt.offset, pkt.length, StandardCharsets.UTF_8)
+                                val obj = JSONObject(text)
+                                val peerId = obj.optString("deviceId")
+                                val selfId = lanHostServer?.getDeviceId().orEmpty()
+                                if (obj.optString("app") == "melune" && peerId.isNotEmpty() && peerId != selfId) {
+                                    val ip = obj.optString("hostIp").ifEmpty { pkt.address?.hostAddress.orEmpty() }
+                                    obj.put("hostIp", ip)
+                                    obj.put("lastSeenMs", System.currentTimeMillis())
+                                    discoveredLanPeers[peerId] = obj
+                                }
+                            } catch (_: Exception) {
+                                // socket timeout or malformed packet
+                            }
+                            val cutoff = System.currentTimeMillis() - 15000L
+                            discoveredLanPeers.entries.removeIf { it.value.optLong("lastSeenMs", 0L) < cutoff }
+                        }
+                    } catch (_: Exception) {
+                        // non-fatal on restricted networks
+                    } finally {
+                        try {
+                            lanDiscoverySocket?.close()
+                        } catch (_: Exception) {}
+                        lanDiscoverySocket = null
+                        try {
+                            if (lanMulticastLock?.isHeld == true) lanMulticastLock?.release()
+                        } catch (_: Exception) {}
+                        lanMulticastLock = null
+                        lanDiscoveryRunning.set(false)
+                    }
+                }
+            }
+            call.resolve(JSObject().put("started", true))
+        }
+
+        @PluginMethod
+        fun stopLanDiscovery(call: PluginCall) {
+            lanDiscoveryRunning.set(false)
+            try {
+                lanDiscoverySocket?.close()
+            } catch (_: Exception) {}
+            lanDiscoverySocket = null
+            try {
+                if (lanMulticastLock?.isHeld == true) lanMulticastLock?.release()
+            } catch (_: Exception) {}
+            lanMulticastLock = null
+            call.resolve(JSObject().put("stopped", true))
+        }
+
+        @PluginMethod
+        fun getDiscoveredLanPeers(call: PluginCall) {
+            val cutoff = System.currentTimeMillis() - 15000L
+            val selfId = lanHostServer?.getDeviceId().orEmpty()
+            discoveredLanPeers.entries.removeIf { it.value.optLong("lastSeenMs", 0L) < cutoff }
+            val arr = JSArray()
+            for (entry in discoveredLanPeers.values) {
+                val peerId = entry.optString("deviceId")
+                if (selfId.isNotEmpty() && peerId == selfId) continue
+                arr.put(
+                    JSObject().apply {
+                        put("deviceId", peerId)
+                        put("deviceName", entry.optString("deviceName"))
+                        put("platform", entry.optString("platform", "windows"))
+                        put("hostIp", entry.optString("hostIp"))
+                        put("port", entry.optInt("port", 43828))
+                        put("accountFp", entry.optString("accountFp"))
+                        put("paired", false)
+                        put("lastSeenMs", entry.optLong("lastSeenMs", System.currentTimeMillis()))
+                    },
+                )
+            }
+            call.resolve(JSObject().put("peers", arr))
+        }
+
+        @PluginMethod
+        fun startLanHost(call: PluginCall) {
+            lanHttpExecutor.execute {
+                try {
+                    val info = getOrCreateLanHost().start()
+                    call.resolve(JSObject.fromJSONObject(info))
+                } catch (e: Exception) {
+                    call.reject(e.message ?: "startLanHost failed")
+                }
+            }
+        }
+
+        @PluginMethod
+        fun stopLanHost(call: PluginCall) {
+            lanHttpExecutor.execute {
+                try {
+                    val info = lanHostServer?.stop() ?: getOrCreateLanHost().getInfoJson()
+                    call.resolve(JSObject.fromJSONObject(info))
+                } catch (e: Exception) {
+                    call.reject(e.message ?: "stopLanHost failed")
+                }
+            }
+        }
+
+        @PluginMethod
+        fun getLanHostInfo(call: PluginCall) {
+            try {
+                val info = getOrCreateLanHost().getInfoJson()
+                call.resolve(JSObject.fromJSONObject(info))
+            } catch (e: Exception) {
+                call.reject(e.message ?: "getLanHostInfo failed")
+            }
+        }
+
+        @PluginMethod
+        fun setLanHostAccountSecret(call: PluginCall) {
+            val secret = call.getString("secret") ?: ""
+            getOrCreateLanHost().setAccountSecret(secret)
+            call.resolve(JSObject.fromJSONObject(getOrCreateLanHost().getInfoJson()))
+        }
+
+        @PluginMethod
+        fun setLanHostDeviceName(call: PluginCall) {
+            val name = call.getString("name") ?: ""
+            val info = getOrCreateLanHost().setDeviceName(name)
+            call.resolve(JSObject.fromJSONObject(info))
+        }
+
+        @PluginMethod
+        fun rotateLanHostPin(call: PluginCall) {
+            val info = getOrCreateLanHost().rotatePin()
+            call.resolve(JSObject.fromJSONObject(info))
+        }
+
+        @PluginMethod
+        fun disconnectLanHostClient(call: PluginCall) {
+            val deviceId = call.getString("deviceId") ?: ""
+            val info = getOrCreateLanHost().disconnectClient(deviceId)
+            call.resolve(JSObject.fromJSONObject(info))
+        }
+
+        @PluginMethod
+        fun updateLanHostSnapshot(call: PluginCall) {
+            val snap = call.getObject("snapshot")
+            if (snap != null) {
+                getOrCreateLanHost().updateSnapshot(snap)
+            }
+            call.resolve(JSObject().put("ok", true))
+        }
+
+        @PluginMethod
+        fun syncLanHostLocalLibrary(call: PluginCall) {
+            val tracks = call.getArray("tracks") ?: JSArray()
+            lanHttpExecutor.execute {
+                try {
+                    val info = getOrCreateLanHost().syncLocalLibrary(tracks)
+                    call.resolve(JSObject.fromJSONObject(info))
+                } catch (e: Exception) {
+                    call.reject(e.message ?: "syncLanHostLocalLibrary failed")
+                }
+            }
+        }
+
+        /**
+         * Strictly scoped RFC-1918 / loopback HTTP/1.1 socket client for MELUNE Connect LAN peers.
+         * Keeps public Internet 100% enforced by network_security_config.xml (cleartextTrafficPermitted="false")
+         * while allowing reliable same-Wi-Fi P2P handoff & remote control on Android 9-16.
+         */
+        @PluginMethod
+        fun lanHttpRequest(call: PluginCall) {
+            val rawUrl = call.getString("url")?.trim().orEmpty()
+            val method = call.getString("method")?.trim()?.uppercase().orEmpty().ifEmpty { "GET" }
+            val headersObj = call.getObject("headers")
+            val bodyStr = call.getString("body") ?: ""
+            val timeoutMs = (call.getInt("timeoutMs") ?: 5000).coerceIn(1000, 15000)
+
+            if (rawUrl.isEmpty()) {
+                call.reject("Missing url")
+                return
+            }
+
+            lanHttpExecutor.execute {
+                try {
+                    val uri = URI(rawUrl)
+                    if (!uri.scheme.equals("http", ignoreCase = true)) {
+                        call.reject("lanHttpRequest only supports local http:// peers")
+                        return@execute
+                    }
+                    val host = uri.host?.trim().orEmpty()
+                    val port = if (uri.port > 0) uri.port else 80
+                    if (host.isEmpty()) {
+                        call.reject("Invalid LAN host")
+                        return@execute
+                    }
+                    val addr = InetAddress.getByName(host)
+                    if (!addr.isSiteLocalAddress && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        call.reject("Blocked non-LAN host: $host")
+                        return@execute
+                    }
+
+                    val pathAndQuery = buildString {
+                        append(if (uri.rawPath.isNullOrEmpty()) "/" else uri.rawPath)
+                        if (!uri.rawQuery.isNullOrEmpty()) {
+                            append('?')
+                            append(uri.rawQuery)
+                        }
+                    }
+                    val bodyBytes = bodyStr.toByteArray(StandardCharsets.UTF_8)
+
+                    val reqBuilder = StringBuilder()
+                    reqBuilder.append("$method $pathAndQuery HTTP/1.1\r\n")
+                    reqBuilder.append("Host: $host:$port\r\n")
+                    reqBuilder.append("Connection: close\r\n")
+                    var hasContentType = false
+                    if (headersObj != null) {
+                        val keys = headersObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = headersObj.optString(k, "")
+                            if (k.equals("Host", true) || k.equals("Connection", true) || k.equals("Content-Length", true)) {
+                                continue
+                            }
+                            if (k.equals("Content-Type", true)) hasContentType = true
+                            reqBuilder.append("$k: $v\r\n")
+                        }
+                    }
+                    if (bodyBytes.isNotEmpty() || method == "POST" || method == "PUT") {
+                        if (!hasContentType) {
+                            reqBuilder.append("Content-Type: application/json; charset=utf-8\r\n")
+                        }
+                        reqBuilder.append("Content-Length: ${bodyBytes.size}\r\n")
+                    }
+                    reqBuilder.append("\r\n")
+
+                    val socket = Socket()
+                    try {
+                        socket.connect(InetSocketAddress(addr, port), timeoutMs)
+                        socket.soTimeout = timeoutMs
+                        val out = socket.getOutputStream()
+                        out.write(reqBuilder.toString().toByteArray(StandardCharsets.UTF_8))
+                        if (bodyBytes.isNotEmpty()) {
+                            out.write(bodyBytes)
+                        }
+                        out.flush()
+
+                        val input = BufferedInputStream(socket.getInputStream())
+                        val rawResp = ByteArrayOutputStream()
+                        val chunk = ByteArray(4096)
+                        while (true) {
+                            val n = input.read(chunk)
+                            if (n <= 0) break
+                            rawResp.write(chunk, 0, n)
+                            if (rawResp.size() > 4 * 1024 * 1024) break
+                        }
+                        val allBytes = rawResp.toByteArray()
+                        var headerEnd = -1
+                        for (i in 0 until allBytes.size - 3) {
+                            if (allBytes[i] == 13.toByte() && allBytes[i + 1] == 10.toByte() &&
+                                allBytes[i + 2] == 13.toByte() && allBytes[i + 3] == 10.toByte()
+                            ) {
+                                headerEnd = i
+                                break
+                            }
+                        }
+                        if (headerEnd < 0) {
+                            call.resolve(JSObject().put("status", 0).put("body", "").put("headers", JSObject()))
+                            return@execute
+                        }
+
+                        val headerText = String(allBytes, 0, headerEnd, StandardCharsets.ISO_8859_1)
+                        val headerLines = headerText.split("\r\n")
+                        val statusLine = headerLines.firstOrNull().orEmpty()
+                        val statusCode = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+                        val respHeaders = JSObject()
+                        var isChunked = false
+                        for (line in headerLines.drop(1)) {
+                            val colon = line.indexOf(':')
+                            if (colon > 0) {
+                                val hk = line.substring(0, colon).trim().lowercase()
+                                val hv = line.substring(colon + 1).trim()
+                                respHeaders.put(hk, hv)
+                                if (hk == "transfer-encoding" && hv.lowercase().contains("chunked")) {
+                                    isChunked = true
+                                }
+                            }
+                        }
+
+                        val rawBody = allBytes.copyOfRange(headerEnd + 4, allBytes.size)
+                        val decodedBodyBytes = if (isChunked) {
+                            decodeHttpChunkedBody(rawBody)
+                        } else {
+                            rawBody
+                        }
+                        val respBody = String(decodedBodyBytes, StandardCharsets.UTF_8)
+                        call.resolve(
+                            JSObject()
+                                .put("status", statusCode)
+                                .put("body", respBody)
+                                .put("headers", respHeaders),
+                        )
+                    } finally {
+                        try {
+                            socket.close()
+                        } catch (_: Exception) {}
+                    }
+                } catch (e: Exception) {
+                    call.reject(e.message ?: "LAN HTTP request failed")
+                }
+            }
+        }
+
+        @PluginMethod
+        fun scanQrCode(call: PluginCall) {
+            if (getPermissionState("camera") != PermissionState.GRANTED) {
+                requestPermissionForAlias("camera", call, "onQrCameraPermission")
+                return
+            }
+            launchQrScanner(call)
+        }
+
+        @PermissionCallback
+        private fun onQrCameraPermission(call: PluginCall) {
+            if (getPermissionState("camera") == PermissionState.GRANTED) {
+                launchQrScanner(call)
+            } else {
+                // Still launch scanner so user can pick QR image from Gallery even if camera was declined
+                launchQrScanner(call)
+            }
+        }
+
+        private fun launchQrScanner(call: PluginCall) {
+            val intent = Intent(context, QrScannerActivity::class.java)
+            startActivityForResult(call, intent, "onQrScanResult")
+        }
+
+        @ActivityCallback
+        private fun onQrScanResult(call: PluginCall?, result: ActivityResult) {
+            if (call == null) return
+            if (result.resultCode == Activity.RESULT_OK) {
+                val text = result.data?.getStringExtra(QrScannerActivity.EXTRA_QR_TEXT)?.trim().orEmpty()
+                call.resolve(
+                    JSObject()
+                        .put("scanned", text.isNotEmpty())
+                        .put("text", text)
+                        .put("cancelled", false),
+                )
+            } else {
+                call.resolve(
+                    JSObject()
+                        .put("scanned", false)
+                        .put("text", "")
+                        .put("cancelled", true),
+                )
+            }
+        }
+
+        private fun decodeHttpChunkedBody(raw: ByteArray): ByteArray {
+            val out = ByteArrayOutputStream()
+            var pos = 0
+            while (pos < raw.size) {
+                var crlf = -1
+                for (i in pos until raw.size - 1) {
+                    if (raw[i] == 13.toByte() && raw[i + 1] == 10.toByte()) {
+                        crlf = i
+                        break
+                    }
+                }
+                if (crlf < 0) break
+                val sizeHex = String(raw, pos, crlf - pos, StandardCharsets.US_ASCII)
+                    .substringBefore(';')
+                    .trim()
+                val chunkLen = sizeHex.toIntOrNull(16) ?: break
+                pos = crlf + 2
+                if (chunkLen <= 0) break
+                val avail = minOf(chunkLen, raw.size - pos)
+                out.write(raw, pos, avail)
+                pos += avail + 2
+            }
+            return out.toByteArray()
+        }
+
+    companion object {
+        private const val DOWNLOAD_UA =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+        private const val WECHAT_PKG = "com.tencent.mm"
+        private const val KUGOU_LITE_PKG = "com.kugou.android.lite"
+        private const val KUGOU_MAIN_PKG = "com.kugou.android"
+        private const val SYSTEM_PREFS_NAME = "melune_system_prefs"
+        private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+        private const val KEY_SAF_GRANTS_JSON = "saf_folder_grants_v1"
+
+        fun parseSafTreeDocumentId(rawDocId: String?): Pair<String, String> {
+            val clean = rawDocId?.trim().orEmpty()
+            if (clean.isEmpty()) return "根目录" to "内部存储"
+            val colonIdx = clean.indexOf(':')
+            val rawRel = if (colonIdx >= 0) clean.substring(colonIdx + 1) else clean
+            val normalized = rawRel.replace('\\', '/').trim().trim('/')
+            if (normalized.isEmpty()) {
+                val vol = if (colonIdx > 0) clean.substring(0, colonIdx) else "内部存储"
+                val label = if (vol.equals("primary", ignoreCase = true)) "内部存储" else vol
+                return "根目录" to label
+            }
+            val label = normalized.substringAfterLast('/', normalized).ifEmpty { normalized }
+            return normalized to label
+        }
+
+        fun buildLocalAudioDedupeKey(relFolderPath: String?, displayName: String?, sizeBytes: Long): String {
+            val cleanFolder = relFolderPath?.replace('\\', '/')?.trim()?.trim('/')?.lowercase().orEmpty()
+            val cleanName = displayName?.trim()?.lowercase().orEmpty()
+            return "$cleanFolder/$cleanName:${sizeBytes.coerceAtLeast(0L)}"
+        }
+
+        fun persistSafFolderGrant(appContext: Context, treeUri: String, relPath: String, label: String) {
+            try {
+                val prefs = appContext.getSharedPreferences(SYSTEM_PREFS_NAME, Context.MODE_PRIVATE)
+                val existing = loadPersistedSafGrants(appContext).toMutableList()
+                existing.removeAll { it.first == treeUri || it.second.equals(relPath, ignoreCase = true) }
+                existing.add(Triple(treeUri, relPath, label))
+                val arr = JSArray()
+                existing.takeLast(24).forEach { (u, p, l) ->
+                    arr.put(JSObject().put("treeUri", u).put("path", p).put("label", l))
+                }
+                prefs.edit().putString(KEY_SAF_GRANTS_JSON, arr.toString()).apply()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun loadPersistedSafGrants(appContext: Context): List<Triple<String, String, String>> {
+            return try {
+                val prefs = appContext.getSharedPreferences(SYSTEM_PREFS_NAME, Context.MODE_PRIVATE)
+                val raw = prefs.getString(KEY_SAF_GRANTS_JSON, null) ?: return emptyList()
+                val arr = JSArray(raw)
+                val out = ArrayList<Triple<String, String, String>>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val u = obj.optString("treeUri", "").trim()
+                    val p = obj.optString("path", "").trim()
+                    val l = obj.optString("label", "").trim()
+                    if (u.isNotEmpty() && p.isNotEmpty()) out.add(Triple(u, p, l))
+                }
+                out
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        @Volatile
+        private var cachedHapticsEnabled: Boolean? = null
+
+        fun isHapticsEnabled(appContext: Context): Boolean {
+            cachedHapticsEnabled?.let { return it }
+            val loaded = try {
+                appContext.getSharedPreferences(SYSTEM_PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_HAPTICS_ENABLED, false)
+            } catch (_: Exception) {
+                true
+            }
+            cachedHapticsEnabled = loaded
+            return loaded
+        }
+
+        fun setHapticsEnabledPref(appContext: Context, enabled: Boolean) {
+            cachedHapticsEnabled = enabled
+            try {
+                appContext.getSharedPreferences(SYSTEM_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_HAPTICS_ENABLED, enabled)
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+        private const val LEGACY_REMINDER_NOTIFICATION_ID = 202611
+        private const val LEGACY_ISLAND_NOTIFICATION_ID = 4118
+        private const val LEGACY_REMINDER_ALARM_REQ_CODE = 202613
+        private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+        @Volatile
+        private var instance: EchoSystemPlugin? = null
+
+        @Volatile
+        var pendingOpenNowPlaying: Boolean = false
+
+        @Volatile
+        var pendingDeepLink: String = ""
+
+        @Volatile
+        var pendingOpenPluginId: String = ""
+
+        @Volatile
+        var isLandscapeStageActive: Boolean = false
+
+        @Volatile
+        var userKeepScreenOnActive: Boolean = false
+
+        @Volatile
+        var isFirstFrameReady: Boolean = false
+
+        fun isEffectiveKeepScreenOn(): Boolean = isLandscapeStageActive || userKeepScreenOnActive
+
+        private fun syncWindowKeepScreenOn(window: android.view.Window) {
+            if (isEffectiveKeepScreenOn()) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+
+        fun isAllowedMeluneDeepLink(uri: String?): Boolean {
+            val clean = uri?.trim().orEmpty()
+            if (!clean.startsWith("melune://ext/", ignoreCase = true)) return false
+            return clean.length <= 2048
+        }
+
+        fun dispatchDeepLink(uri: String) {
+            if (!isAllowedMeluneDeepLink(uri)) return
+            val plugin = instance
+            if (plugin != null && plugin.hasListeners("deepLink")) {
+                plugin.notifyListeners("deepLink", JSObject().put("url", uri))
+            } else {
+                pendingDeepLink = uri
+            }
+        }
+
+        fun dispatchTvKeyEvent(key: String): Boolean {
+            val plugin = instance ?: return false
+            if (!plugin.hasListeners("tvKey")) return false
+            plugin.uiHandler.post {
+                plugin.notifyListeners("tvKey", JSObject().put("key", key))
+            }
+            return true
+        }
+
+        fun dispatchOpenPluginIntent(pluginId: String) {
+            val clean = pluginId.trim()
+            if (clean.isEmpty()) return
+            val plugin = instance
+            if (plugin != null && plugin.hasListeners("openPluginIntent")) {
+                plugin.uiHandler.post {
+                    plugin.notifyListeners("openPluginIntent", JSObject().put("pluginId", clean))
+                }
+            } else {
+                pendingOpenPluginId = clean
+            }
+        }
+
+        fun dispatchHardwareBack(): Boolean {
+            val plugin = instance ?: return false
+            if (!plugin.hasListeners("hardwareBack")) return false
+            plugin.notifyListeners("hardwareBack", JSObject())
+            return true
+        }
+
+        fun dispatchOpenNowPlayingIntent() {
+            val plugin = instance
+            if (plugin != null && plugin.hasListeners("openNowPlayingIntent")) {
+                plugin.notifyListeners("openNowPlayingIntent", JSObject())
+            } else {
+                pendingOpenNowPlaying = true
+            }
+        }
+
+        fun dispatchAudioMatchOrbAction(action: String, hash: String = "") {
+            val plugin = instance ?: return
+            plugin.uiHandler.post {
+                val payload = JSObject()
+                    .put("action", action)
+                    .put("hash", hash)
+                plugin.notifyListeners("audioMatchOrbAction", payload)
+            }
+        }
+
+        fun dispatchAudioMatchCaptureTick(durationMs: Long, level: Double, active: Boolean) {
+            val plugin = instance ?: return
+            plugin.uiHandler.post {
+                val payload = JSObject()
+                    .put("durationMs", durationMs)
+                    .put("level", level)
+                    .put("active", active)
+                plugin.notifyListeners("audioMatchCaptureTick", payload)
+            }
+        }
+
+        fun isSensitiveKvKey(key: String): Boolean {
+            val clean = key.trim()
+            return clean == "accounts.v1" || clean.startsWith("accounts.")
+        }
+
+        fun isValidSha256Hex(sha: String?): Boolean {
+            val clean = sha?.trim().orEmpty()
+            return SHA256_REGEX.matches(clean)
+        }
+
+        fun isOfficialGithubApkHost(host: String?): Boolean {
+            val h = host?.trim()?.lowercase().orEmpty()
+            return h == "github.com" ||
+                h.endsWith(".github.com") ||
+                h == "objects.githubusercontent.com" ||
+                h == "release-assets.githubusercontent.com"
+        }
+
+        /**
+         * Enforces strict APK update download security:
+         * 1. Cleartext HTTP is NEVER permitted for APK updates.
+         * 2. Non-GitHub mirrors/proxies MUST carry a valid 64-char SHA-256 checksum to prevent MITM tampering.
+         */
+        fun isUpdateCandidateAllowed(url: String?, expectedSha256: String?): Boolean {
+            val clean = url?.trim().orEmpty()
+            if (!clean.startsWith("https://", ignoreCase = true)) return false
+            val host = try {
+                URI(clean).host?.lowercase().orEmpty()
+            } catch (_: Exception) {
+                return false
+            }
+            if (host.isEmpty()) return false
+            if (isOfficialGithubApkHost(host)) return true
+            return isValidSha256Hex(expectedSha256)
+        }
+
+        /**
+         * Validates standard ZIP/APK magic header (PK\x03\x04) to reject HTML proxy error pages.
+         */
+        fun isValidApkHeader(header: ByteArray): Boolean {
+            return header.size >= 4 &&
+                header[0] == 0x50.toByte() &&
+                header[1] == 0x4B.toByte() &&
+                header[2] == 0x03.toByte() &&
+                header[3] == 0x04.toByte()
+        }
+
+        fun sha256Hex(data: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(data)
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        private val AUDIO_EXT_REGEX = Regex("\\.(flac|mp3|m4a|ogg|wav|aac|ape|opus|wma|alac|aiff|dsf|dff|dsd)$", RegexOption.IGNORE_CASE)
+        private val EXCLUDED_VOICE_EXT_REGEX = Regex("\\.(amr|awb|3gp|3gpp|mid|midi|slk|silk)$", RegexOption.IGNORE_CASE)
+        private val QUALITY_BRACKET_REGEX = Regex(
+            "[\\[\\(【（]\\s*(flac|hq|sq|hr|hi-?res|320k|128k|mp3|wav|m4a|lossless|无损|母带|高品|试听|伴奏)?\\s*(flac|hq|sq|hr|hi-?res|320k|128k|lossless|无损|母带|高品)\\s*[\\]\\)】）]",
+            RegexOption.IGNORE_CASE,
+        )
+        private val LEADING_TRACK_NUM_REGEX = Regex("^\\d{1,2}\\s*[\\.\\-_、]\\s*(?=\\S)")
+
+        /**
+         * Pure JVM filter deciding whether a MediaStore audio row is a legitimate music track
+         * (filters out short voice alerts, call recordings, WeChat voice clips, and <4KB stubs).
+         */
+        private fun extractStringList(arr: JSArray?): List<String> {
+            if (arr == null || arr.length() == 0) return emptyList()
+            val out = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "").trim()
+                if (item.isNotEmpty()) out.add(item)
+            }
+            return out
+        }
+
+        private data class LocalFolderStat(
+            val displayName: String,
+            val totalCount: Int,
+            val includedCount: Int,
+            val isRecordingLike: Boolean,
+        )
+
+        private val RECORDING_EXACT_SEGMENTS = setOf(
+            "record", "recordings", "soundrecorder", "sound_recorder", "soundrecord", "recorder",
+            "audiorecord", "audio_record", "callrecord", "call_record", "callrec", "call_rec",
+            "call_recordings", "call recordings", "standard recordings",
+            "voicerecorder", "voice_recorder", "voice_record", "voicenotes", "voice_notes",
+            "voicememo", "voice_memo", "myrecords", "voice", "memo",
+            "sounds", "ringtones", "notifications", "alarms",
+            "micromsg", "wechat", "wxwork", "dingtalk", "tim", "feishu",
+        )
+
+        private val RECORDING_PATH_KEYWORDS = listOf(
+            "recordings", "soundrecorder", "sound_recorder", "soundrecord", "recorder",
+            "audiorecord", "audio_record", "callrecord", "call_record", "callrec", "call_rec",
+            "call_recordings", "call recordings", "standard recordings",
+            "voicerecorder", "voice_recorder", "voice_record",
+            "voicenotes", "voice_notes", "voicememo", "voice_memo", "myrecords",
+            "ringtones", "notifications", "alarms",
+            "micromsg", "tencent/mobileqq", "tencent/micromsg", "miui/sound_recorder", "coloros/record",
+            "wechat", "wxwork", "dingtalk",
+            "录音", "通话", "语音备忘", "系统铃声", "提示音",
+        )
+
+        private val RECORDING_NAME_SUBSTRINGS = listOf(
+            "录音", "通话录音", "语音备忘", "call@", "callrec", "call_rec", "callrecord", "call_record",
+            "soundrecord", "audiorecord", "voice_note", "voice_memo", "voicenote", "voicememo",
+        )
+
+        private val RECORDING_NAME_PREFIXES = listOf(
+            "rec_", "rec-", "record_", "record-", "recording_", "recording-", "recording ",
+            "voice_", "voice-", "voice ", "msg_", "ptt_", "aud-", "call_", "call-",
+        )
+
+        private val TIMESTAMP_RECORDING_NAME_REGEX = Regex(
+            "^(\\+?\\d{5,15}[_\\-\\s]+)?(19|20)\\d{2}[_\\-\\s]?\\d{2}[_\\-\\s]?\\d{2}[_\\-\\sT]?\\d{4,6}(\\s*\\(\\d+\\))?$",
+        )
+
+        private val RECORDING_VOICE_EXT_REGEX = Regex("\\.(m4a|aac|amr|awb|3gp|3gpp|ogg|opus|wav)$", RegexOption.IGNORE_CASE)
+
+        private val RECOMMENDED_MUSIC_KEYWORDS = listOf(
+            "music", "download", "netease", "cloudmusic", "qqmusic", "kugou",
+            "kuwomusic", "kuwo", "hires", "flac", "lossless", "audio", "songs",
+        )
+
+        fun extractRelativeAudioFolderPath(rawPath: String?, isRelativeColumn: Boolean = true): String {
+            var p = rawPath?.replace('\\', '/')?.trim().orEmpty()
+            if (p.isEmpty()) return "根目录"
+            if (!isRelativeColumn && p.contains('/')) {
+                p = p.substringBeforeLast('/', "")
+            }
+            p = p.trimStart('/')
+            val prefixes = listOf(
+                "storage/emulated/0/", "storage/emulated/0",
+                "storage/self/primary/", "storage/self/primary",
+                "mnt/sdcard/", "mnt/sdcard", "sdcard/", "sdcard",
+            )
+            for (prefix in prefixes) {
+                if (p.equals(prefix.trimEnd('/'), ignoreCase = true)) {
+                    p = ""
+                    break
+                }
+                if (p.startsWith(prefix, ignoreCase = true)) {
+                    p = p.substring(prefix.length)
+                    break
+                }
+            }
+            val cleaned = p.split('/').map { it.trim() }.filter { it.isNotEmpty() }.joinToString("/")
+            return cleaned.ifEmpty { "根目录" }
+        }
+
+        fun isRecordingOrSystemAudioPath(
+            relFolderPath: String?,
+            displayName: String?,
+            rawArtist: String? = null,
+            isMusicFlag: Boolean? = null,
+        ): Boolean {
+            val pathLower = relFolderPath?.replace('\\', '/')?.trim()?.lowercase().orEmpty()
+            val nameLower = displayName?.trim()?.lowercase().orEmpty()
+            val baseName = if (nameLower.contains('.')) nameLower.substringBeforeLast('.').trim() else nameLower
+
+            if (nameLower.isNotEmpty()) {
+                if (RECORDING_NAME_SUBSTRINGS.any { kw -> nameLower.contains(kw) } ||
+                    RECORDING_NAME_PREFIXES.any { pref -> nameLower.startsWith(pref) }
+                ) {
+                    return true
+                }
+                val artistUnknown = rawArtist.isNullOrBlank() ||
+                    rawArtist.equals("<unknown>", ignoreCase = true) ||
+                    rawArtist.equals("unknown", ignoreCase = true) ||
+                    rawArtist == "未知歌手"
+                if (TIMESTAMP_RECORDING_NAME_REGEX.matches(baseName) && (artistUnknown || isMusicFlag == false)) {
+                    return true
+                }
+            }
+
+            if (pathLower.isNotEmpty() && pathLower != "根目录") {
+                val segments = pathLower.split('/').filter { it.isNotEmpty() }
+                val matchedPath = segments.any { seg ->
+                    seg in RECORDING_EXACT_SEGMENTS ||
+                        RECORDING_PATH_KEYWORDS.any { kw -> !kw.contains('/') && seg.contains(kw) && (kw.length >= 6 || kw.any { it.code > 127 }) }
+                } || RECORDING_PATH_KEYWORDS.any { kw -> (kw.contains('/') || kw.contains(' ')) && pathLower.contains(kw) }
+                if (matchedPath) return true
+            }
+
+            // Secondary MediaStore IS_MUSIC=0 guard: catches undocumented OEM recorder folders while
+            // never blocking downloaded lossless/MP3 tracks in legitimate music folders.
+            if (isMusicFlag == false) {
+                val inMusicFolder = isRecommendedMusicFolder(relFolderPath)
+                if (!inMusicFolder) return true
+                val artistUnknown = rawArtist.isNullOrBlank() ||
+                    rawArtist.equals("<unknown>", ignoreCase = true) ||
+                    rawArtist.equals("unknown", ignoreCase = true) ||
+                    rawArtist == "未知歌手"
+                if (artistUnknown && RECORDING_VOICE_EXT_REGEX.containsMatchIn(nameLower)) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        fun isRecommendedMusicFolder(relFolderPath: String?): Boolean {
+            val lower = relFolderPath?.trim()?.lowercase().orEmpty()
+            if (lower.isEmpty() || lower == "根目录") return false
+            val segments = lower.split('/').filter { it.isNotEmpty() }
+            return segments.any { seg -> RECOMMENDED_MUSIC_KEYWORDS.any { kw -> seg.contains(kw) } }
+        }
+
+        fun isFolderSelectedByFilter(
+            relFolderPath: String,
+            displayFolder: String,
+            looksLikeRecording: Boolean,
+            includeFolders: List<String>,
+            excludeFolders: List<String>,
+            excludeRecordings: Boolean,
+        ): Boolean {
+            val normPath = relFolderPath.replace('\\', '/').trim().trim('/').lowercase()
+            val normDisp = displayFolder.replace('\\', '/').trim().trim('/').lowercase()
+
+            fun matchesFolderList(rules: List<String>, exactOnly: Boolean = false): Boolean {
+                for (rawRule in rules) {
+                    val rule = rawRule.replace('\\', '/').trim().trim('/').lowercase()
+                    if (rule.isEmpty()) continue
+                    if (normPath == rule || normDisp == rule) return true
+                    if (!exactOnly && (normPath.startsWith("$rule/") || normDisp.startsWith("$rule/"))) {
+                        return true
+                    }
+                }
+                return false
+            }
+
+            if (excludeFolders.isNotEmpty() && matchesFolderList(excludeFolders)) return false
+            // Always honor excludeRecordings (even inside parent includeFolders like "Music" containing
+            // "Music/Recordings") unless the user explicitly selected this EXACT recording folder itself.
+            if (excludeRecordings && looksLikeRecording) {
+                val explicitlyIncludedRecordingDir =
+                    includeFolders.isNotEmpty() && matchesFolderList(includeFolders, exactOnly = true)
+                if (!explicitlyIncludedRecordingDir) return false
+            }
+            if (includeFolders.isNotEmpty()) {
+                return matchesFolderList(includeFolders)
+            }
+            return true
+        }
+
+        fun isEligibleLocalAudio(
+            durationMs: Long,
+            sizeBytes: Long,
+            displayName: String?,
+            mimeType: String?,
+            minDurationSec: Int = 15,
+        ): Boolean {
+            if (minDurationSec > 0 && durationMs < minDurationSec * 1000L) return false
+            if (sizeBytes < 4096L) return false
+            val name = displayName?.trim().orEmpty()
+            val mime = mimeType?.trim()?.lowercase().orEmpty()
+            if (EXCLUDED_VOICE_EXT_REGEX.containsMatchIn(name)) return false
+            if (mime.contains("amr") || mime.contains("3gpp") || mime.contains("midi")) return false
+            if (name.startsWith("msg_", ignoreCase = true) || name.startsWith("voice_", ignoreCase = true)) {
+                return false
+            }
+            if (AUDIO_EXT_REGEX.containsMatchIn(name)) return true
+            return mime.startsWith("audio/")
+        }
+
+        /**
+         * Cleans common local download filenames (e.g. `01. 周杰伦 - 晴天 [FLAC].flac`)
+         * into `(title, artist)` so tracks without ID3 tags still display and match cleanly.
+         */
+        fun inferTitleArtistFromFileName(displayName: String?): Pair<String, String> {
+            val raw = displayName?.trim().orEmpty()
+            if (raw.isEmpty()) return "" to ""
+            val withoutExt = raw.replace(AUDIO_EXT_REGEX, "").trim()
+            val withoutQuality = withoutExt.replace(QUALITY_BRACKET_REGEX, "").trim()
+            val cleaned = withoutQuality.replace(LEADING_TRACK_NUM_REGEX, "").trim()
+            if (cleaned.isEmpty()) return withoutExt to ""
+
+            val spacedDash = Regex("\\s+[-–—―]\\s+")
+            val spacedParts = spacedDash.split(cleaned, limit = 2)
+            if (spacedParts.size == 2) {
+                val left = spacedParts[0].trim()
+                val right = spacedParts[1].trim()
+                if (left.isNotEmpty() && right.isNotEmpty()) {
+                    return right to left
+                }
+            }
+
+            val tightDashIdx = cleaned.indexOf('-')
+            if (tightDashIdx > 0 && tightDashIdx < cleaned.lastIndex) {
+                val left = cleaned.substring(0, tightDashIdx).trim()
+                val right = cleaned.substring(tightDashIdx + 1).trim()
+                if (left.length >= 2 && right.isNotEmpty() && !right.contains('-')) {
+                    return right to left
+                }
+            }
+
+            return cleaned to ""
+        }
+
+        /**
+         * Normalizes Android `RELATIVE_PATH` (`Music/QQMusic/`) or legacy `DATA`
+         * (`/storage/emulated/0/Download/song.flac`) into a concise human-readable folder badge.
+         */
+        fun normalizeLocalAudioFolder(rawPath: String?): String {
+            var p = rawPath?.trim().orEmpty().replace('\\', '/')
+            if (p.isEmpty()) return "根目录"
+            // If legacy full file path, strip trailing filename segment
+            val lastSlash = p.lastIndexOf('/')
+            val lastSeg = if (lastSlash >= 0) p.substring(lastSlash + 1) else p
+            if (AUDIO_EXT_REGEX.containsMatchIn(lastSeg)) {
+                p = if (lastSlash >= 0) p.substring(0, lastSlash) else ""
+            }
+            p = p.trim('/')
+            val prefixes = listOf(
+                "storage/emulated/0/",
+                "storage/emulated/0",
+                "storage/self/primary/",
+                "storage/self/primary",
+                "mnt/sdcard/",
+                "mnt/sdcard",
+                "sdcard/",
+                "sdcard",
+            )
+            for (prefix in prefixes) {
+                if (p.equals(prefix.trimEnd('/'), ignoreCase = true)) {
+                    p = ""
+                    break
+                }
+                if (p.startsWith(prefix, ignoreCase = true)) {
+                    p = p.substring(prefix.length)
+                    break
+                }
+            }
+            val segments = p.split('/').map { it.trim() }.filter { it.isNotEmpty() }
+            if (segments.isEmpty()) return "根目录"
+            return if (segments.size <= 2) {
+                segments.joinToString("/")
+            } else {
+                segments.takeLast(2).joinToString("/")
+            }
+        }
+
+        fun inferAudioFormatLabel(displayName: String?, mimeType: String?): String {
+            val name = displayName?.trim()?.lowercase().orEmpty()
+            val ext = name.substringAfterLast('.', "")
+            return when (ext) {
+                "flac" -> "FLAC"
+                "mp3" -> "MP3"
+                "m4a", "alac" -> "M4A"
+                "ogg" -> "OGG"
+                "wav" -> "WAV"
+                "aac" -> "AAC"
+                "ape" -> "APE"
+                "opus" -> "OPUS"
+                "wma" -> "WMA"
+                "dsf", "dff", "dsd" -> "DSD"
+                else -> {
+                    val mime = mimeType?.trim()?.lowercase().orEmpty()
+                    when {
+                        mime.contains("flac") -> "FLAC"
+                        mime.contains("mpeg") || mime.contains("mp3") -> "MP3"
+                        mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac") -> "M4A"
+                        mime.contains("ogg") -> "OGG"
+                        mime.contains("wav") -> "WAV"
+                        else -> "AUDIO"
+                    }
+                }
+            }
+        }
+    }
+}

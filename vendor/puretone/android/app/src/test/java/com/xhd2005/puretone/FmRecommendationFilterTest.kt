@@ -1,0 +1,77 @@
+package com.xhd2005.puretone
+
+import com.xhd2005.puretone.player.FmRecommendationFilter
+import com.xhd2005.puretone.player.NativeCatalogTrack
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class FmRecommendationFilterTest {
+    private fun track(hash: String, title: String = hash, artist: String = "Singer", songId: Long = 0) =
+        NativeCatalogTrack(id = hash, hash = hash, title = title, artist = artist, mixSongId = songId)
+
+    @Test
+    fun excludesLikedOriginalsAcrossSourcesAndDeduplicatesAdjacentCopies() {
+        val liked = track("liked", "Liked Song")
+        val tracks = listOf(
+            track("other-source", "Liked Song"),
+            track("a", "New Song"),
+            track("b", " New Song "),
+            track("c", "Another Song"),
+        )
+        assertEquals(listOf("a", "c"), FmRecommendationFilter.fresh(tracks, listOf(liked)).map { it.hash })
+    }
+
+    @Test
+    fun blocksDifferentQualityAndSongIdAliases() {
+        val original = track("a", "First", songId = 42).copy(hashFlac = "flac")
+        assertEquals(emptyList<NativeCatalogTrack>(), FmRecommendationFilter.fresh(
+            listOf(track("flac", "Other"), track("b", "Changed", songId = 42)), listOf(original),
+        ))
+    }
+
+    @Test
+    fun remembersPreviousBatchByMetadataAndAllowsDifferentSongs() {
+        val previous = track("old", "Previous")
+        assertEquals(listOf("new"), FmRecommendationFilter.fresh(
+            listOf(track("new-source", "Previous"), track("legacy"), track("new", "Fresh")),
+            emptyList(), FmRecommendationFilter.keys(previous) + "legacy",
+        ).map { it.hash })
+    }
+
+    @Test
+    fun skipsCoversRemixesAndRecentlyPlayedWorksAcrossArtists() {
+        val tracks = listOf(
+            track("a", "海岸（翻唱版）", "Other"),
+            track("b", "《海岸》钢琴版"),
+            track("c", "After Rain - Remix"),
+            track("d", "风铃"),
+            track("e", "风铃 (Live)", "Another"),
+        )
+        assertEquals(listOf("d"), FmRecommendationFilter.fresh(
+            tracks, listOf(track("original", "海岸")), excludedWorks = setOf("afterrain"),
+        ).map { it.hash })
+    }
+
+    @Test
+    fun skipsTranslatedVersionsWithoutMergingAllSongsOfASeries() {
+        val tracks = listOf(
+            track("a", "竈門炭治郎のうた (灶门炭治郎之歌)"),
+            track("b", "(剧情版) 竈門炭治郎のうた / 灶门炭治郎之歌"),
+            track("c", "竈門炭治郎のうた《鬼灭之刃》插曲"),
+            track("d", "另一首歌《鬼灭之刃》插曲"),
+        )
+        assertEquals(listOf("a", "d"), FmRecommendationFilter.fresh(tracks, emptyList()).map { it.hash })
+    }
+
+    @Test
+    fun excludesKnownShortAudioButKeepsUnknownAndExactlyOneMinute() {
+        val tracks = listOf(
+            track("short").copy(durationMs = 59_999),
+            track("minute").copy(durationMs = 60_000),
+            track("full").copy(durationMs = 180_000),
+            track("unknown").copy(durationMs = 0),
+        )
+        assertEquals(listOf("minute", "full", "unknown"),
+            FmRecommendationFilter.fresh(tracks, emptyList()).map { it.hash })
+    }
+}

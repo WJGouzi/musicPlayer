@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- 听屿 KV 数据库：设置、队列、喜欢、历史、播放模式等核心数据 -->
+    <include domain="database" path="puretone_kv.db" />
+    <!-- SharedPreferences -->
+    <include domain="sharedpref" path="." />
+    <exclude domain="sharedpref" path="origin_player.xml" />
+</full-backup-content>

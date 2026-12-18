@@ -1,0 +1,32 @@
+name: Feature Request / 功能建议
+description: 提出新功能构想、UI/动效改进或 melune-ext/v1 扩展插件创意
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 适用端 / Target Platform
+      options:
+        - 双端通用（Android + Windows PC）
+        - Android 手机 / 平板端
+        - Windows PC 桌面端
+        - 官方扩展插件（melune-ext/v1）
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么场景或痛点？ / Use Case
+      placeholder: 描述你在听歌、管理歌单、多端联动或桌面操作中遇到的场景。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的交互与方案 / Proposed Solution
+      placeholder: 欢迎附上参考产品（如 Apple Music / Spotify / EchoMusic）的交互细节或草图。
+    validations:
+      required: true

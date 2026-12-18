@@ -1,0 +1,1045 @@
+@import "tailwindcss";
+@custom-variant dark (.dark &);
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --ime-height: 0px;
+
+  --accent-light: #3456be;
+  --accent-dark: #6b96ff;
+  --accent-fg-light: #ffffff;
+  --accent-fg-dark: #ffffff;
+  --accent: var(--accent-light);
+  --accent-fg: var(--accent-fg-light);
+
+  --fluid-1: #233b86;
+  --fluid-2: #192458;
+  --fluid-3: #0e1638;
+  --fluid-4: #241948;
+
+  /* iOS 26 Liquid Glass Light Palette */
+  --bg-canvas: #ffffff;
+  --bg-grouped: #f3f4f8;
+  --bg-card: rgba(255, 255, 255, 0.88);
+  --rank-card-bg: #ffffff;
+  --rank-card-border: rgba(15, 23, 42, 0.055);
+  --rank-card-shadow: 0 2px 12px rgba(15, 23, 42, 0.055), 0 0.5px 2px rgba(15, 23, 42, 0.035);
+  --avatar-ring-border: rgba(15, 23, 42, 0.14);
+  --avatar-ring-shadow: 0 1px 4px rgba(15, 23, 42, 0.10);
+  --seg-thumb-bg: #ffffff;
+  --bg-subtle: rgba(118, 118, 128, 0.11);
+  --text-primary: #0b0b0f;
+  --text-secondary: #63636a;
+  --text-tertiary: #a6a6ae;
+  --hairline: rgba(60, 60, 67, 0.11);
+  --glass-bg: rgba(252, 253, 255, 0.52);
+  --glass-border: rgba(15, 23, 42, 0.075);
+  --pill-shadow: 0 14px 36px rgba(15, 23, 42, 0.11), 0 3px 10px rgba(15, 23, 42, 0.05);
+
+  /* Semantic Theme-Adaptive Status Tones (Light — WCAG AA+, zero color-mix) */
+  --tone-success-bg: rgba(52, 199, 89, 0.14);
+  --tone-success-fg: #1b7f36;
+  --tone-warning-bg: rgba(255, 149, 0, 0.14);
+  --tone-warning-fg: #b45309;
+  --tone-danger-bg: rgba(255, 59, 48, 0.12);
+  --tone-danger-fg: #d70015;
+  --tone-info-bg: rgba(52, 86, 190, 0.10);
+  --tone-info-fg: #2b4cb2;
+
+  /* Liquid Glass Materials */
+  --lg-blur: 22px;
+  --lg-sat: 205%;
+  --lg-veil-opacity: 0.18;
+  --lg-border-width: 0.5px;
+  --lg-capsule-bg: linear-gradient(170deg, rgba(255, 255, 255, 0.58) 0%, rgba(242, 246, 255, 0.44) 100%);
+  --lg-surface-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.54) 0%, rgba(240, 245, 255, 0.40) 100%);
+  --lg-sheet-bg: #f6f7fb;
+  --sticky-glass-bg: rgba(255, 255, 255, 0.72);
+  --lg-specular: inset 0 1px 2px rgba(255, 255, 255, 0.48), inset 0 -0.5px 1px rgba(15, 23, 42, 0.04);
+  --lg-active-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.66) 0%, rgba(240, 245, 255, 0.44) 100%);
+  --lg-active-pill-shadow: 0 3px 12px rgba(15, 23, 42, 0.09), inset 0 0.5px 1.5px rgba(255, 255, 255, 0.52);
+  --lg-fluid-btn-bg: linear-gradient(170deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.08) 100%);
+  --lg-fluid-btn-border: rgba(255, 255, 255, 0.17);
+  --lg-fluid-btn-shadow: inset 0 0.5px 2px rgba(255, 255, 255, 0.22), 0 6px 18px rgba(0, 0, 0, 0.20);
+  --lg-scrim: rgba(12, 16, 28, 0.36);
+
+  /* Unified About Brand Flagship Card (Light) */
+  --ml-about-bg: linear-gradient(158deg, #edf2ff 0%, #f7f9ff 50%, #ffffff 100%);
+  --ml-about-border: rgba(52, 86, 190, 0.14);
+  --ml-about-glow: radial-gradient(circle, rgba(91, 140, 255, 0.16) 0%, rgba(52, 86, 190, 0.04) 55%, transparent 74%);
+  --ml-about-watermark-opacity: 0.055;
+  --ml-about-title: #151c33;
+  --ml-about-meta-bg: rgba(52, 86, 190, 0.09);
+  --ml-about-meta-fg: #3a5296;
+  --ml-about-en: rgba(52, 86, 190, 0.56);
+  --ml-about-btn-bg: rgba(52, 86, 190, 0.09);
+  --ml-about-btn-border: rgba(52, 86, 190, 0.16);
+  --ml-about-btn-fg: #2b4cb2;
+  --ml-about-divider: rgba(52, 86, 190, 0.12);
+  --ml-about-char-bg: rgba(52, 86, 190, 0.10);
+  --ml-about-char-border: rgba(52, 86, 190, 0.18);
+  --ml-about-char-fg: #2b4cb2;
+  --ml-about-copy: #36415c;
+  --ml-about-vision: #57637f;
+
+  /* Unified Editorial Hero Surfaces — Light Mode (Airy Frosted Pastel Glass, ZERO dark slabs!) */
+  --ml-hero-blue-bg: linear-gradient(156deg, #e9efff 0%, #f4f7ff 52%, #ffffff 100%);
+  --ml-hero-slate-bg: linear-gradient(156deg, #edf2fa 0%, #f6f8fc 54%, #ffffff 100%);
+  --ml-hero-rose-bg: linear-gradient(156deg, #ffeff4 0%, #fff7f9 54%, #ffffff 100%);
+  --ml-hero-indigo-bg: linear-gradient(156deg, #eef0ff 0%, #f6f7ff 54%, #ffffff 100%);
+  --ml-hero-emerald-bg: linear-gradient(156deg, #eafaf4 0%, #f4fdf9 54%, #ffffff 100%);
+  --ml-hero-border: rgba(52, 86, 190, 0.13);
+  --ml-hero-shadow: 0 10px 28px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  --ml-hero-blur-opacity: 0.16;
+  --ml-hero-scrim: linear-gradient(160deg, rgba(255, 255, 255, 0.54) 0%, rgba(248, 250, 255, 0.84) 100%);
+  --ml-hero-title: #141b30;
+  --ml-hero-sub: #47536e;
+  --ml-hero-muted: #6c7792;
+  --ml-hero-pill-bg: rgba(52, 86, 190, 0.09);
+  --ml-hero-pill-fg: #2b4cb2;
+  --ml-hero-pill-border: rgba(52, 86, 190, 0.15);
+  --ml-hero-rose-pill-bg: rgba(225, 29, 72, 0.10);
+  --ml-hero-rose-pill-fg: #be123c;
+  --ml-hero-mode-bar-bg: rgba(15, 23, 42, 0.06);
+  --ml-hero-mode-bar-border: rgba(15, 23, 42, 0.07);
+  --ml-hero-mode-active-bg: #ffffff;
+  --ml-hero-mode-active-fg: #141b30;
+  --ml-hero-mode-idle-fg: #53607c;
+  --ml-hero-tile-bg: rgba(255, 255, 255, 0.78);
+  --ml-hero-tile-border: rgba(52, 86, 190, 0.11);
+  --ml-hero-drawer-bg: rgba(255, 255, 255, 0.86);
+  --ml-hero-btn-primary-bg: var(--accent);
+  --ml-hero-btn-primary-fg: #ffffff;
+  --ml-hero-btn-sec-bg: rgba(52, 86, 190, 0.09);
+  --ml-hero-btn-sec-fg: #2744a2;
+  --ml-hero-btn-sec-border: rgba(52, 86, 190, 0.14);
+  --ml-hero-divider: rgba(52, 86, 190, 0.12);
+  --ml-hero-cover-border: rgba(255, 255, 255, 0.92);
+  --ml-hero-cover-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  --ml-hero-vinyl-rim: rgba(255, 255, 255, 0.92);
+  --ml-hero-vinyl-hole-bg: #eef2fa;
+  --ml-hero-vinyl-hole-border: rgba(52, 86, 190, 0.28);
+
+  --spring-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --spring-snappy: cubic-bezier(0.25, 1, 0.5, 1);
+  --spring-pop: cubic-bezier(0.34, 1.34, 0.64, 1);
+  --spring-bounce: cubic-bezier(0.32, 1.22, 0.42, 1);
+  --ios-curve: cubic-bezier(0.32, 0.72, 0, 1);
+  --tabbar-height: 60px;
+  --miniplayer-height: 62px;
+}
+
+.dark {
+  --accent: var(--accent-dark);
+  --accent-fg: var(--accent-fg-dark);
+
+  /* iOS 26 Liquid Glass OLED High-Contrast Dark Palette v2 (WCAG AA+ >= 4.5:1) */
+  --bg-canvas: #000000;
+  --bg-grouped: #111217;
+  --bg-card: rgba(28, 29, 36, 0.92);
+  --rank-card-bg: rgba(28, 29, 36, 0.92);
+  --rank-card-border: rgba(255, 255, 255, 0.075);
+  --rank-card-shadow: 0 2px 12px rgba(0, 0, 0, 0.24);
+  --avatar-ring-border: rgba(255, 255, 255, 0.24);
+  --avatar-ring-shadow: 0 1px 6px rgba(0, 0, 0, 0.42);
+  --seg-thumb-bg: rgba(255, 255, 255, 0.16);
+  --bg-subtle: rgba(255, 255, 255, 0.095);
+  --text-primary: #f5f5f7;
+  --text-secondary: #b6b7c2;
+  --text-tertiary: #8e909e;
+  --hairline: rgba(255, 255, 255, 0.135);
+  --glass-bg: rgba(34, 37, 48, 0.52);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --pill-shadow: 0 16px 40px rgba(0, 0, 0, 0.58), 0 4px 12px rgba(0, 0, 0, 0.34);
+
+  /* Semantic Theme-Adaptive Status Tones (Dark OLED — Crisp & Luminous) */
+  --tone-success-bg: rgba(52, 199, 89, 0.22);
+  --tone-success-fg: #4ade80;
+  --tone-warning-bg: rgba(255, 159, 10, 0.22);
+  --tone-warning-fg: #fbbf24;
+  --tone-danger-bg: rgba(255, 69, 58, 0.22);
+  --tone-danger-fg: #ff6961;
+  --tone-info-bg: rgba(107, 150, 255, 0.20);
+  --tone-info-fg: #93c5fd;
+
+  --lg-capsule-bg: linear-gradient(170deg, rgba(48, 52, 66, 0.54) 0%, rgba(22, 24, 34, 0.42) 100%);
+  --lg-surface-bg: linear-gradient(155deg, rgba(44, 48, 60, 0.50) 0%, rgba(20, 22, 30, 0.38) 100%);
+  --lg-sheet-bg: #14151b;
+  --sticky-glass-bg: rgba(12, 13, 19, 0.74);
+  --lg-specular: inset 0 0.5px 1.5px rgba(255, 255, 255, 0.14), inset 0 -0.5px 1px rgba(0, 0, 0, 0.28);
+  --lg-active-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.09) 100%);
+  --lg-active-pill-shadow: 0 4px 14px rgba(0, 0, 0, 0.34), inset 0 0.5px 1.5px rgba(255, 255, 255, 0.16);
+  --lg-scrim: rgba(0, 0, 0, 0.56);
+
+  /* Unified About Brand Flagship Card (Dark) */
+  --ml-about-bg: linear-gradient(158deg, #1b2c68 0%, #121c44 52%, #0e1428 100%);
+  --ml-about-border: rgba(255, 255, 255, 0.12);
+  --ml-about-glow: radial-gradient(circle, rgba(145, 192, 255, 0.24) 0%, rgba(92, 134, 248, 0.06) 52%, transparent 72%);
+  --ml-about-watermark-opacity: 0.09;
+  --ml-about-title: #ffffff;
+  --ml-about-meta-bg: rgba(255, 255, 255, 0.12);
+  --ml-about-meta-fg: #d6e7ff;
+  --ml-about-en: rgba(166, 194, 245, 0.62);
+  --ml-about-btn-bg: rgba(255, 255, 255, 0.12);
+  --ml-about-btn-border: rgba(255, 255, 255, 0.18);
+  --ml-about-btn-fg: #e6f0ff;
+  --ml-about-divider: rgba(255, 255, 255, 0.12);
+  --ml-about-char-bg: rgba(255, 255, 255, 0.14);
+  --ml-about-char-border: rgba(255, 255, 255, 0.18);
+  --ml-about-char-fg: #ffffff;
+  --ml-about-copy: rgba(226, 238, 255, 0.88);
+  --ml-about-vision: rgba(207, 224, 255, 0.80);
+
+  /* Unified Editorial Hero Surfaces — Dark Mode (Atmospheric Obsidian Glow) */
+  --ml-hero-blue-bg: linear-gradient(150deg, #1d2f6e 0%, #141b38 56%, #0e111d 100%);
+  --ml-hero-slate-bg: linear-gradient(150deg, #202c54 0%, #151a30 58%, #10131e 100%);
+  --ml-hero-rose-bg: linear-gradient(145deg, #6e1634 0%, #3a1632 54%, #151324 100%);
+  --ml-hero-indigo-bg: linear-gradient(145deg, #2d2b78 0%, #1a2d54 54%, #0f1628 100%);
+  --ml-hero-emerald-bg: linear-gradient(145deg, #0b634b 0%, #0f3f4e 54%, #0e1928 100%);
+  --ml-hero-border: rgba(255, 255, 255, 0.11);
+  --ml-hero-shadow: 0 16px 36px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --ml-hero-blur-opacity: 0.38;
+  --ml-hero-scrim: linear-gradient(165deg, rgba(14, 18, 34, 0.34) 0%, rgba(10, 12, 22, 0.76) 100%);
+  --ml-hero-title: #ffffff;
+  --ml-hero-sub: rgba(255, 255, 255, 0.84);
+  --ml-hero-muted: rgba(255, 255, 255, 0.68);
+  --ml-hero-pill-bg: rgba(255, 255, 255, 0.15);
+  --ml-hero-pill-fg: rgba(255, 255, 255, 0.94);
+  --ml-hero-pill-border: rgba(255, 255, 255, 0.18);
+  --ml-hero-rose-pill-bg: rgba(255, 94, 98, 0.26);
+  --ml-hero-rose-pill-fg: #ffd5d0;
+  --ml-hero-mode-bar-bg: rgba(255, 255, 255, 0.14);
+  --ml-hero-mode-bar-border: rgba(255, 255, 255, 0.18);
+  --ml-hero-mode-active-bg: #ffffff;
+  --ml-hero-mode-active-fg: #101828;
+  --ml-hero-mode-idle-fg: rgba(255, 255, 255, 0.80);
+  --ml-hero-tile-bg: rgba(255, 255, 255, 0.10);
+  --ml-hero-tile-border: rgba(255, 255, 255, 0.12);
+  --ml-hero-drawer-bg: rgba(0, 0, 0, 0.32);
+  --ml-hero-btn-primary-bg: #ffffff;
+  --ml-hero-btn-primary-fg: #111524;
+  --ml-hero-btn-sec-bg: rgba(255, 255, 255, 0.15);
+  --ml-hero-btn-sec-fg: #ffffff;
+  --ml-hero-btn-sec-border: rgba(255, 255, 255, 0.18);
+  --ml-hero-divider: rgba(255, 255, 255, 0.14);
+  --ml-hero-cover-border: rgba(255, 255, 255, 0.24);
+  --ml-hero-cover-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
+  --ml-hero-vinyl-rim: rgba(12, 15, 24, 0.88);
+  --ml-hero-vinyl-hole-bg: rgba(15, 20, 34, 0.88);
+  --ml-hero-vinyl-hole-border: rgba(255, 255, 255, 0.45);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Noto Sans SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* Lock dark HTML/body surface while full-screen NowPlaying is open so Light Mode never exposes a white edge during rotation */
+html.np-dark-backdrop,
+html.np-dark-backdrop body {
+  background-color: #0d0d10;
+}
+
+/* Pure zero-alpha surface for floating transparent desktop sub-windows (Tray Menu & Desktop Lyrics Overlay) */
+html.is-transparent-window,
+html.is-transparent-window body,
+html.is-transparent-window #app {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+:root[data-locale="zh-TW"] body,
+:root[data-locale="zh-TW"] #app {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+}
+
+:root[data-locale="en"] body,
+:root[data-locale="en"] #app {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Roboto", "Helvetica Neue", sans-serif;
+  letter-spacing: -0.005em;
+}
+
+/* Uniform zero-overflow segmented control pills across all 3 locales (isolated paint + zero GPU layer-promotion flash) */
+.pt-seg-group {
+  position: relative;
+  display: grid;
+  gap: 0;
+  padding: 3px;
+  border-radius: 13px;
+  background: var(--bg-subtle);
+  width: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  contain: layout paint style;
+}
+
+.pt-seg-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  border-radius: 10px;
+  background: var(--seg-thumb-bg);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  transition: left 220ms var(--spring-pop);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.dark .pt-seg-thumb {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.pt-seg-btn {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 10px;
+  background-color: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 180ms ease;
+}
+
+.am-accent-text {
+  color: var(--accent);
+  transition: color 450ms ease;
+}
+
+.am-accent-bg {
+  background-color: var(--accent);
+  color: var(--accent-fg);
+  transition: background-color 450ms ease, color 300ms ease;
+}
+
+/* Unified Theme-Adaptive Semantic Status Pills */
+.pt-tone-success {
+  background-color: var(--tone-success-bg);
+  color: var(--tone-success-fg);
+}
+.pt-tone-warning {
+  background-color: var(--tone-warning-bg);
+  color: var(--tone-warning-fg);
+}
+.pt-tone-danger {
+  background-color: var(--tone-danger-bg);
+  color: var(--tone-danger-fg);
+}
+.pt-tone-info {
+  background-color: var(--tone-info-bg);
+  color: var(--tone-info-fg);
+}
+
+/* Crisp OLED Dark & Light Form Field Readability */
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-tertiary);
+  opacity: 1;
+}
+
+/* Frosted Header / Generic Glass */
+.am-glass {
+  background-color: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 215%)) brightness(var(--lg-bright, 1)) contrast(var(--lg-contrast, 1));
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 215%)) brightness(var(--lg-bright, 1)) contrast(var(--lg-contrast, 1));
+  border: var(--lg-border-width, 1px) solid var(--glass-border);
+  box-shadow: var(--lg-outer-ring, none);
+  transform: translateZ(0);
+}
+
+/* Crisp Scrolled Navigation Header (zero text bleed-through!) */
+.sticky-glass {
+  background-color: var(--sticky-glass-bg);
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 205%)) brightness(var(--lg-bright, 1));
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-sat, 205%)) brightness(var(--lg-bright, 1));
+  border-bottom: 0.5px solid var(--hairline);
+  transform: translateZ(0);
+}
+
+/* iOS 26 5-Layer Optical Liquid Glass — 3-Tier Blur Hierarchy (SmallControl vs Panel) + Prismatic Rim */
+.lg-capsule {
+  background: var(--lg-capsule-bg);
+  -webkit-backdrop-filter: blur(var(--lg-blur-control, var(--lg-blur, 24px))) saturate(var(--lg-sat, 195%)) brightness(var(--lg-bright, 1.03)) contrast(var(--lg-contrast, 1.02));
+  backdrop-filter: blur(var(--lg-blur-control, var(--lg-blur, 24px))) saturate(var(--lg-sat, 195%)) brightness(var(--lg-bright, 1.03)) contrast(var(--lg-contrast, 1.02));
+  box-shadow: var(--lg-specular), var(--lg-outer-ring, 0 0 0 0.5px rgba(15, 23, 42, 0.12)), var(--pill-shadow);
+  border: var(--lg-border-width, 1px) solid var(--glass-border);
+  transition:
+    background 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+/* 0kzh/glisse True Optical Snell Bevel Refraction + RGB Chromatic Dispersion + 1.22px Specular Rim */
+.lg-optical-lens[data-optical-lens="1"] {
+  background: var(--lg-refract-bg, var(--lg-capsule-bg));
+  -webkit-backdrop-filter: var(--lg-refract-filter, blur(var(--lg-blur-control, 24px))) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03)) contrast(var(--lg-contrast, 1.02));
+  backdrop-filter: var(--lg-refract-filter, blur(var(--lg-blur-control, 24px))) saturate(var(--lg-refract-sat, 178%)) brightness(var(--lg-bright, 1.03)) contrast(var(--lg-contrast, 1.02));
+  border-color: transparent;
+  box-shadow: var(--lg-refract-shadow, var(--lg-specular), var(--lg-outer-ring, 0 0 0 0.5px rgba(15, 23, 42, 0.12)), var(--pill-shadow));
+}
+
+.lg-optical-lens[data-optical-lens="1"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 4;
+  background-image: var(--lg-rim-image, none);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+.lg-optical-droplet[data-optical-lens="1"] {
+  position: relative;
+  background: var(--lg-refract-droplet-bg, var(--lg-active-pill));
+  border-color: transparent;
+  box-shadow: var(--lg-active-pill-shadow);
+}
+
+.lg-optical-droplet[data-optical-lens="1"]::after {
+  content: "";
+  position: absolute;
+  inset: -0.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  background-image: var(--lg-rim-image, none);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+.lg-surface {
+  background: var(--lg-surface-bg);
+  -webkit-backdrop-filter: blur(var(--lg-blur-panel, var(--lg-blur, 30px))) saturate(var(--lg-sat, 195%)) brightness(var(--lg-bright, 1.03)) contrast(var(--lg-contrast, 1.02));
+  backdrop-filter: blur(var(--lg-blur-panel, var(--lg-blur, 30px))) saturate(var(--lg-sat, 195%)) brightness(var(--lg-bright, 1.03)) contrast(var(--lg-contrast, 1.02));
+  box-shadow: var(--lg-specular), var(--lg-outer-ring, 0 0 0 0.5px rgba(15, 23, 42, 0.12)), var(--pill-shadow);
+  border: var(--lg-border-width, 1px) solid var(--glass-border);
+  transition:
+    background 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+/* iOS 26 Liquid Glass Sheet Panel (isolated clean hairline edge + persistent GPU layer — zero end-of-slide demotion flash on Android WebView) */
+.lg-sheet-panel {
+  background: var(--lg-sheet-bg);
+  box-shadow: 0 -10px 36px rgba(15, 23, 42, 0.14);
+  border-top: 0.5px solid var(--hairline);
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.dark .lg-sheet-panel {
+  box-shadow: 0 -14px 48px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  border-top: 0.5px solid rgba(255, 255, 255, 0.14);
+}
+
+/* Dedicated outer slide wrapper so Vue <Transition> enter/leave NEVER clashes with inner drag transform */
+.lg-sheet-slide {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Tablet / Large Foldable Adaptation: center floating bottom sheets instead of stretching 1200px full width */
+@media (min-width: 768px) {
+  .lg-sheet-slide {
+    align-items: center;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .lg-sheet-slide > .lg-sheet-panel {
+    width: 100%;
+    max-width: 560px;
+  }
+
+  .lg-sheet-slide > .lg-sheet-panel.lg-sheet-wide {
+    max-width: 640px;
+  }
+}
+
+/* Solid GPU-composited scrim (zero fullscreen backdrop-filter readback flicker; clips negative-margin dismiss slide) */
+.lg-scrim {
+  background-color: var(--lg-scrim);
+  overflow: hidden;
+}
+
+/* Liquid Glass Pill Button on Dark/Fluid Backgrounds */
+.lg-fluid-btn {
+  background: var(--lg-fluid-btn-bg);
+  -webkit-backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 205%));
+  backdrop-filter: blur(var(--lg-blur, 22px)) saturate(var(--lg-sat, 205%));
+  box-shadow: var(--lg-fluid-btn-shadow);
+  border: var(--lg-border-width, 0.5px) solid var(--lg-fluid-btn-border);
+  transition:
+    background 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    transform 200ms var(--spring-pop);
+}
+
+.am-hairline-b {
+  border-bottom: 0.5px solid var(--hairline);
+}
+
+.am-hairline-t {
+  border-top: 0.5px solid var(--hairline);
+}
+
+.am-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.am-hscroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.am-hscroll::-webkit-scrollbar {
+  display: none;
+}
+
+.am-tap {
+  transition: transform 210ms var(--spring-pop), opacity 140ms ease;
+}
+.am-tap:active {
+  transform: scale(0.955);
+  opacity: 0.82;
+}
+
+.am-row-press {
+  transition: background-color 140ms ease;
+}
+.am-row-press:active {
+  background-color: var(--bg-subtle);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Android 8-11 / ColorOS 11.1 WebView (Chromium 80-87) fallback for aspect-square */
+@supports not (aspect-ratio: 1 / 1) {
+  .aspect-square {
+    position: relative;
+  }
+  .aspect-square::before {
+    content: "";
+    display: block;
+    padding-top: 100%;
+  }
+  .aspect-square > * {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+/* Fullscreen NowPlaying Sheet slide-up (pure GPU transform + opacity — zero border-radius/scale WebView re-raster flash) */
+.am-sheet-enter-active {
+  transition:
+    transform 380ms var(--spring-ease),
+    opacity 380ms ease;
+}
+.am-sheet-leave-active {
+  transition:
+    transform 300ms var(--ios-curve),
+    opacity 300ms ease;
+}
+.am-sheet-enter-from,
+.am-sheet-leave-to {
+  transform: translate3d(0, 100%, 0);
+  opacity: 0.96;
+}
+
+/* Decoupled Bottom Sheet Transition: Aligned root & child durations so Vue never clips spring slide mid-flight */
+.lg-modal-enter-active {
+  transition: opacity 360ms ease;
+}
+.lg-modal-leave-active {
+  transition: opacity 260ms ease;
+}
+.lg-modal-enter-active > .lg-sheet-slide,
+.lg-modal-enter-active > .lg-sheet-panel {
+  transition: transform 360ms var(--spring-ease);
+}
+.lg-modal-leave-active > .lg-sheet-slide,
+.lg-modal-leave-active > .lg-sheet-panel {
+  transition: transform 260ms var(--ios-curve);
+}
+.lg-modal-enter-from,
+.lg-modal-leave-to {
+  opacity: 0;
+}
+.lg-modal-enter-from > .lg-sheet-slide,
+.lg-modal-leave-to > .lg-sheet-slide,
+.lg-modal-enter-from > .lg-sheet-panel,
+.lg-modal-leave-to > .lg-sheet-panel {
+  transform: translate3d(0, 100%, 0);
+}
+
+/* Centered Dialog Modal Transition: Pure GPU opacity fade (zero transform/scale3d GPU layer demotion flash over scrollable cards) */
+.lg-dialog-enter-active {
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lg-dialog-leave-active {
+  transition: opacity 170ms ease;
+}
+.lg-dialog-enter-from,
+.lg-dialog-leave-to {
+  opacity: 0;
+}
+
+/* Generic fade */
+.am-fade-enter-active,
+.am-fade-leave-active {
+  transition: opacity 220ms ease;
+}
+.am-fade-enter-from,
+.am-fade-leave-to {
+  opacity: 0;
+}
+
+/* Top Pill Toast Spring Drop-In (iOS 26 lively bounce, zero transient will-change layer teardown) */
+.am-toast-enter-active {
+  transition:
+    transform 340ms var(--spring-pop),
+    opacity 220ms ease;
+}
+.am-toast-leave-active {
+  transition:
+    transform 200ms var(--spring-snappy),
+    opacity 180ms ease;
+}
+.am-toast-enter-from {
+  opacity: 0;
+  transform: translate3d(0, -16px, 0) scale(0.94);
+}
+.am-toast-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -10px, 0) scale(0.96);
+}
+
+/* Floating Bottom Dock / MiniPlayer Spring Slide-Up */
+.am-dock-slide-enter-active {
+  transition:
+    transform 380ms var(--spring-pop),
+    opacity 240ms ease;
+}
+.am-dock-slide-leave-active {
+  transition:
+    transform 240ms var(--ios-curve),
+    opacity 200ms ease;
+}
+.am-dock-slide-enter-from,
+.am-dock-slide-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 38px, 0);
+}
+
+/* Smooth In-Page Tab / Panel Crossfade + Micro-Lift */
+.am-panel-switch-enter-active {
+  transition:
+    opacity 220ms ease,
+    transform 220ms var(--spring-ease);
+}
+.am-panel-switch-leave-active {
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+}
+.am-panel-switch-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+}
+.am-panel-switch-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+}
+
+/* Persistent Multi-Pane Apple iOS Tab Micro-Lift Stage for Bottom Sheets & Desktop Popovers
+   Matches AppShell `.ios-tab` & official Plugin panels 1:1 — gentle vertical micro-lift fade,
+   ZERO heavy horizontal curtain/shadow, ZERO DOM unmount, ZERO blank gap, independent scroll per tab! */
+.pt-pane-stage {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pt-pane {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  opacity: 0;
+  transform: none;
+  pointer-events: none;
+  visibility: hidden;
+  contain: layout style;
+  transition:
+    opacity 180ms ease,
+    visibility 0s linear 180ms;
+}
+
+.pt-pane.is-before {
+  transform: none;
+  opacity: 0;
+  z-index: 2;
+}
+
+.pt-pane.is-after {
+  transform: none;
+  opacity: 0;
+  z-index: 2;
+}
+
+.pt-pane.is-idle {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: none !important;
+}
+
+.pt-pane.is-leaving {
+  opacity: 0;
+  transform: none;
+  visibility: visible;
+  pointer-events: none;
+  z-index: 3;
+  transition:
+    opacity 140ms ease,
+    visibility 0s linear 140ms;
+}
+
+.pt-pane.is-active {
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+  transform: none;
+  z-index: 4;
+  transition:
+    opacity 190ms ease,
+    visibility 0s linear 0s;
+}
+
+.pt-pane.is-ios-push-front,
+.pt-pane.is-ios-pop-front {
+  z-index: 4;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.pt-pane.is-ios-pop-back {
+  z-index: 4;
+}
+
+/* Zero-Gap Simultaneous Cross-Slide Wrapper for Flowing Page Tabs (Search, Artist Detail) */
+.pt-tab-overlap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-x: hidden;
+}
+.pt-tab-overlap > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+/* Directional Segmented Tab Transitions (Simultaneous cross-slide — zero blank gap, zero transient will-change flash) */
+.am-slide-left-enter-active,
+.am-slide-right-enter-active {
+  transition:
+    transform 260ms var(--spring-ease),
+    opacity 260ms ease;
+}
+.am-slide-left-leave-active,
+.am-slide-right-leave-active {
+  pointer-events: none;
+  transition:
+    transform 200ms ease,
+    opacity 200ms ease;
+}
+.am-slide-left-enter-from {
+  opacity: 0;
+  transform: translate3d(22px, 0, 0);
+}
+.am-slide-left-leave-to {
+  opacity: 0;
+  transform: translate3d(-16px, 0, 0);
+}
+.am-slide-right-enter-from {
+  opacity: 0;
+  transform: translate3d(-22px, 0, 0);
+}
+.am-slide-right-leave-to {
+  opacity: 0;
+  transform: translate3d(16px, 0, 0);
+}
+
+/* Smooth Expandable Inline Strip (Search Bar, Lyric Offset Bar) */
+.am-expand-enter-active {
+  transition:
+    opacity 220ms ease,
+    transform 300ms var(--spring-snappy);
+  transform-origin: top center;
+}
+.am-expand-leave-active {
+  transition:
+    opacity 150ms ease,
+    transform 190ms ease;
+  transform-origin: top center;
+}
+.am-expand-enter-from,
+.am-expand-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+}
+
+/* Zero-Reflow Smooth Fold Reveal for Settings Subpanels (pure GPU opacity + translate3d, zero max-height flicker) */
+.am-fold-enter-active {
+  transition:
+    opacity 240ms ease,
+    transform 280ms var(--spring-snappy);
+}
+.am-fold-leave-active {
+  transition:
+    opacity 150ms ease,
+    transform 170ms ease;
+}
+.am-fold-enter-from,
+.am-fold-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+}
+
+/* iOS 26 Directional Page Transitions (Push right-in / Pop parallax-out / Crisp Tab micro-lift) */
+.ios-push-enter-active,
+.ios-push-leave-active,
+.ios-pop-enter-active,
+.ios-pop-leave-active {
+  position: absolute !important;
+  inset: 0;
+  transition:
+    transform 380ms var(--spring-ease),
+    opacity 380ms ease;
+  backface-visibility: hidden;
+}
+
+.ios-push-enter-active {
+  z-index: 6;
+  box-shadow: -14px 0 40px rgba(0, 0, 0, 0.16);
+}
+.ios-push-leave-active {
+  z-index: 4;
+}
+.ios-push-enter-from {
+  transform: translate3d(100%, 0, 0);
+}
+.ios-push-leave-to {
+  transform: translate3d(-28%, 0, 0);
+  opacity: 0.86;
+}
+
+.ios-pop-enter-active {
+  z-index: 4;
+}
+.ios-pop-leave-active {
+  z-index: 6;
+  box-shadow: -14px 0 40px rgba(0, 0, 0, 0.16);
+}
+.ios-pop-enter-from {
+  transform: translate3d(-28%, 0, 0);
+  opacity: 0.86;
+}
+.ios-pop-leave-to {
+  transform: translate3d(100%, 0, 0);
+}
+
+.ios-instant-enter-active,
+.ios-instant-leave-active {
+  position: absolute !important;
+  inset: 0;
+  transition: opacity 90ms ease;
+}
+.ios-instant-enter-from,
+.ios-instant-leave-to {
+  opacity: 0;
+}
+
+.ios-tab-enter-active,
+.ios-tab-leave-active {
+  position: absolute !important;
+  inset: 0;
+  transition:
+    opacity 240ms ease,
+    transform 280ms var(--spring-ease);
+}
+.ios-tab-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+}
+.ios-tab-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+}
+
+/* Unified Global iOS 26 Pill Switch (shared across Preferences, Plugin Hub & all Plugin Panels) */
+.ios-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  position: relative;
+  cursor: pointer;
+  border: 0;
+  outline: none;
+  margin: 0;
+  transition: background-color 220ms ease, opacity 180ms ease;
+  flex-shrink: 0;
+}
+.ios-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  transition: transform 240ms var(--spring-ease);
+}
+.ios-switch:checked {
+  background: #34c759;
+}
+.ios-switch:checked::after {
+  transform: translateX(20px);
+}
+.ios-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Unified Sticky Top Navigation Bar with automatic status-bar safe-area clearance */
+.sticky-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  padding-top: var(--safe-top);
+  transition: background-color 180ms ease;
+}
+
+/* Unified Plugin Hero Surface (Chromium 80+ compatible, theme-aware via CSS vars, zero :global(.dark)) */
+.melune-plugin-hero {
+  background: linear-gradient(135deg, var(--bg-card) 0%, var(--bg-subtle) 100%);
+  border: 0.5px solid var(--hairline);
+}
+
+/* Zero-Flicker Apple Micro-Lift Sub-Tab Transitions (Spatial sub-categories & flowing panels)
+   Matches `.ios-tab` & official Plugin panels — pure opacity + subtle vertical lift, ZERO horizontal curtain! */
+.pt-sub-push-enter-active,
+.pt-sub-pop-enter-active {
+  z-index: 3;
+  transition:
+    transform 240ms var(--spring-ease),
+    opacity 200ms ease;
+}
+.pt-sub-push-leave-active,
+.pt-sub-pop-leave-active {
+  z-index: 1;
+  pointer-events: none;
+  transition:
+    transform 170ms ease,
+    opacity 150ms ease;
+}
+.pt-sub-push-enter-from,
+.pt-sub-pop-enter-from {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+}
+.pt-sub-push-leave-to,
+.pt-sub-pop-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+}
+
+/* Smooth crossfade for dynamic Personal FM poster covers */
+.fm-cover-fade-enter-active,
+.fm-cover-fade-leave-active {
+  transition: opacity 420ms ease;
+}
+.fm-cover-fade-enter-from,
+.fm-cover-fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pt-pane,
+  .pt-pane.is-active,
+  .pt-pane.is-leaving,
+  .pt-sub-push-enter-active,
+  .pt-sub-push-leave-active,
+  .pt-sub-pop-enter-active,
+  .pt-sub-pop-leave-active {
+    transition-duration: 90ms;
+  }
+  .pt-pane.is-before,
+  .pt-pane.is-after,
+  .pt-sub-push-enter-from,
+  .pt-sub-push-leave-to,
+  .pt-sub-pop-enter-from,
+  .pt-sub-pop-leave-to {
+    transform: none;
+  }
+}
+

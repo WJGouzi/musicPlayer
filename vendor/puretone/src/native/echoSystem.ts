@@ -1,0 +1,1511 @@
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import {
+  isDesktopRuntime,
+  isDesktopUiMode,
+  tauriConvertFileSrc,
+  type DeviceFormFactor,
+} from '@/platform/runtime';
+import { tauriSystemBridge } from '@/platform/tauriBridges';
+import { version as versionName } from '../../package.json';
+
+export interface SafeAreaInsets {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  imeBottom: number;
+}
+
+export interface AppLaunchFlags {
+  coldStart?: boolean;
+  openNowPlaying: boolean;
+  pendingDeepLink?: string;
+  pendingOpenPluginId?: string;
+  playbackServiceActive?: boolean;
+  versionName: string;
+  versionCode: number;
+  detectedFormFactor?: DeviceFormFactor;
+  detectedFormFactorReason?: string;
+  isUltraWide?: boolean;
+}
+
+export type HapticStyle = 'light' | 'medium' | 'heavy' | 'selection' | 'success';
+
+export interface UpdateDownloadCandidate {
+  url: string;
+  label: string;
+}
+
+export interface UpdateDownloadProgressEvent {
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  done: boolean;
+  speedBytesPerSec?: number;
+  cancelled?: boolean;
+  sourceLabel?: string;
+  error?: string;
+}
+
+export interface SnapshotCacheStats {
+  usedBytes: number;
+  playlistCount: number;
+}
+
+export type DesktopLyricsStyle = 'glass' | 'clean';
+
+export interface DesktopLyricsConfigPayload {
+  enabled?: boolean;
+  locked?: boolean;
+  dualLine?: boolean;
+  fontSize?: 'standard' | 'large' | 'xlarge';
+  colorPreset?: 'dynamic' | 'white' | 'gold' | 'cyan';
+  style?: DesktopLyricsStyle;
+  showInForeground?: boolean;
+}
+
+export interface DesktopLyricsConfigResult {
+  enabled: boolean;
+  locked: boolean;
+  dualLine: boolean;
+  fontSize: 'standard' | 'large' | 'xlarge';
+  colorPreset: 'dynamic' | 'white' | 'gold' | 'cyan';
+  style?: DesktopLyricsStyle;
+  showInForeground?: boolean;
+  posY?: number;
+  hasPermission?: boolean;
+  needsOverlayPermission?: boolean;
+}
+
+export interface LocalAudioTrackInfo {
+  id: string;
+  mediaStoreId?: number;
+  contentUri: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number;
+  sizeBytes: number;
+  fileName: string;
+  folder: string;
+  relativePath?: string;
+  mimeType: string;
+  format: string;
+  dateAdded: number;
+  coverFilePath?: string;
+  coverDataUrl?: string;
+  coverUrl?: string;
+}
+
+export interface LocalAudioFolderInfo {
+  name: string;
+  path?: string;
+  count: number;
+  isRecordingLike?: boolean;
+  isRecommendedMusic?: boolean;
+}
+
+export interface LocalAudioScanOptions {
+  minDurationSec?: number;
+  limit?: number;
+  includeFolders?: string[];
+  excludeFolders?: string[];
+  excludeRecordings?: boolean;
+  safTreeUris?: string[];
+}
+
+export interface PickedLocalFolderResult {
+  cancelled: boolean;
+  treeUri?: string;
+  path?: string;
+  label?: string;
+}
+
+export interface PickedLocalFilesResult {
+  cancelled: boolean;
+  paths: string[];
+}
+
+export interface UploadAudioProbeResult {
+  path: string;
+  fileName: string;
+  ext: string;
+  sizeBytes: number;
+  md5: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  bitrateKbps: number;
+  tooLarge: boolean;
+  supported: boolean;
+}
+
+export interface FileSliceBase64Result {
+  base64: string;
+  bytesRead: number;
+  eof: boolean;
+}
+
+export interface ScanUploadFolderResult {
+  paths: string[];
+  skippedTooLarge: number;
+  skippedUnsupported: number;
+}
+
+export interface DownloadAudioFileOptions {
+  taskId: string;
+  url: string;
+  headers?: Record<string, string>;
+  baseFileName: string;
+  ext: string;
+  subfolder?: string;
+  safTreeUri?: string;
+  skipExisting?: boolean;
+  embedTags?: boolean;
+  title?: string;
+  artist?: string;
+  album?: string;
+  coverUrl?: string;
+  lyricsText?: string;
+  writeLrc?: boolean;
+  lrcContent?: string;
+}
+
+export interface DownloadAudioFileResult {
+  skipped: boolean;
+  savedPath: string;
+  contentUri: string;
+  bytesWritten: number;
+  tagged: boolean;
+  lrcWritten: boolean;
+}
+
+export interface AudioDownloadProgressEvent {
+  taskId: string;
+  receivedBytes: number;
+  totalBytes: number;
+  speedBytesPerSec: number;
+  stage: 'downloading' | 'tagging';
+}
+
+export interface AudioMatchCaptureSnapshot {
+  bytesCount: number;
+  durationMs: number;
+  level: number;
+  pcmBase64: string;
+  active: boolean;
+}
+
+export interface AudioMatchOrbStatePayload {
+  phase: 'idle' | 'listening' | 'probing' | 'matched' | 'empty' | 'error';
+  title?: string;
+  artist?: string;
+  hash?: string;
+  durationMs?: number;
+  message?: string;
+}
+
+export interface AudioMatchOrbActionEvent {
+  action: 'start' | 'stop' | 'play' | 'favorite' | 'open_app' | 'dismiss';
+  hash?: string;
+}
+
+export interface AudioMatchCaptureTickEvent {
+  durationMs: number;
+  level: number;
+  active: boolean;
+}
+
+export type DeviceRomId =
+  | 'coloros'
+  | 'originos'
+  | 'hyperos'
+  | 'magicos'
+  | 'flyme'
+  | 'oneui'
+  | 'harmony'
+  | 'aosp';
+
+export interface OriginPlayerStatus {
+  session?: 'idle' | 'playing' | 'paused' | 'incomplete' | 'sent' | 'failed';
+  state: 'unavailable' | 'unknown' | 'listed' | 'missing' | 'permission' | 'blocked' | 'restricted' | 'changed' | 'restored';
+  enabled: boolean;
+  canWrite: boolean;
+  version: string;
+}
+
+export interface DeviceRomInfo {
+  rom: DeviceRomId;
+  romDisplayName: string;
+  manufacturer: string;
+  brand: string;
+  model: string;
+  sdkInt: number;
+  batteryOptimizationIgnored: boolean;
+}
+
+export interface LocalAudioScanResult {
+  granted: boolean;
+  tracks: LocalAudioTrackInfo[];
+  total: number;
+  folders: LocalAudioFolderInfo[];
+}
+
+export interface EchoSystemPluginInterface {
+  kvGet(options: { key: string }): Promise<{ value: string | null }>;
+  kvSet(options: { key: string; value: string }): Promise<void>;
+  kvDelete(options: { key: string }): Promise<void>;
+  kvKeys(options: { prefix?: string }): Promise<{ keys: string[] }>;
+  exportPublicBackup(): Promise<{ ok: boolean; bytes: number }>;
+  importPublicBackup(): Promise<{ found: boolean; imported: number }>;
+  getSnapshotCacheStats(): Promise<SnapshotCacheStats>;
+  clearSnapshotCache(): Promise<{ cleared: boolean }>;
+  getInsets(): Promise<SafeAreaInsets>;
+  setStatusBarStyle(options: { darkIcons: boolean }): Promise<void>;
+  notifyFirstFrameReady(): Promise<{ ok: boolean }>;
+  setScreenOrientation(options: {
+    mode: 'portrait' | 'landscape';
+    fluidColors?: string[];
+    useCurtain?: boolean;
+    autoDismissMs?: number;
+  }): Promise<{ rotated?: boolean; transitionId?: number }>;
+  setKeepScreenOn(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  completeOrientationTransition(options?: { transitionId?: number }): Promise<{ dismissed?: boolean }>;
+  checkLockScreenOverlayPermission(): Promise<{ granted: boolean }>;
+  openLockScreenPermissionSettings(): Promise<{ opened: boolean }>;
+  getDesktopLyricsConfig(): Promise<DesktopLyricsConfigResult>;
+  setDesktopLyricsConfig(options: DesktopLyricsConfigPayload): Promise<DesktopLyricsConfigResult>;
+  unlockDesktopLyrics(): Promise<{ unlocked: boolean }>;
+  previewDesktopLyrics(options?: { durationMs?: number }): Promise<{ shown: boolean; needsOverlayPermission?: boolean }>;
+  haptic(options: { style?: HapticStyle }): Promise<void>;
+  setHapticsEnabled(options: { enabled: boolean }): Promise<void>;
+  moveToBackground(): Promise<void>;
+  exitApp(): Promise<void>;
+  getLaunchFlags(options: { consumeLaunch: boolean }): Promise<AppLaunchFlags>;
+  checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }>;
+  requestNotificationPermission(): Promise<{ granted: boolean }>;
+  checkLocalAudioPermission(): Promise<{ granted: boolean; apiLevel?: number }>;
+  requestLocalAudioPermission(): Promise<{ granted: boolean }>;
+  pickLocalAudioFolder(): Promise<PickedLocalFolderResult>;
+  pickLocalAudioFiles(): Promise<PickedLocalFilesResult>;
+  probeUploadAudioFile(options: { uri: string }): Promise<UploadAudioProbeResult>;
+  readAudioFileSliceBase64(options: { uri: string; offset: number; length: number }): Promise<FileSliceBase64Result>;
+  scanUploadFolderPaths(options: { treeUri: string }): Promise<ScanUploadFolderResult>;
+  scanLocalAudio(options?: LocalAudioScanOptions): Promise<LocalAudioScanResult>;
+  downloadAudioFile(options: DownloadAudioFileOptions): Promise<DownloadAudioFileResult>;
+  cancelAudioDownload(options: { taskId: string }): Promise<{ cancelled: boolean }>;
+  isIgnoringBatteryOptimizations(): Promise<{ ignored: boolean }>;
+  openBatteryOptimizationSettings(): Promise<{ opened: boolean }>;
+  openAppNotificationSettings(): Promise<{ opened: boolean }>;
+  openAppDetailsSettings(): Promise<{ opened: boolean }>;
+  getDeviceRomInfo(): Promise<DeviceRomInfo>;
+  checkOriginPlayer(options: { enable?: boolean; resend?: boolean }): Promise<OriginPlayerStatus>;
+  openOriginSettings(options: { permission: boolean }): Promise<{ opened: boolean }>;
+  requestPlaybackTile(): Promise<{ added: boolean }>;
+  openOemBackgroundSettings(): Promise<{ opened: boolean; target?: string }>;
+  openExternalUrl(options: { url: string }): Promise<{ opened: boolean }>;
+  downloadAndInstallApk(options: {
+    url?: string;
+    candidates?: UpdateDownloadCandidate[];
+    fileName?: string;
+    expectedSha256?: string;
+    expectedSizeBytes?: number;
+  }): Promise<{
+    started: boolean;
+    needsInstallPermission?: boolean;
+    message?: string;
+  }>;
+  cancelUpdateDownload(): Promise<{ cancelled: boolean }>;
+  copyToClipboard(options: { text: string }): Promise<void>;
+  isWeChatInstalled(): Promise<{ installed: boolean }>;
+  launchKugouWithQr(options: { base64Image: string }): Promise<{
+    launched: boolean;
+    savedToGallery: boolean;
+    appName?: string;
+    message?: string;
+  }>;
+  launchWeChatScanWithQr(options: { base64Image: string }): Promise<{
+    launched: boolean;
+    savedToGallery: boolean;
+    message?: string;
+  }>;
+  saveImageToGallery(options: { base64Image: string; fileName?: string }): Promise<{ saved: boolean }>;
+  shareImage(options: { base64Image: string; title?: string }): Promise<{ launched: boolean; message?: string }>;
+  shareQrToWeChat(options: { base64Image: string }): Promise<{ launched: boolean; message?: string }>;
+  startAudioMatchCapture(options?: {
+    maxDurationMs?: number;
+    background?: boolean;
+    floatingCapsule?: boolean;
+  }): Promise<{
+    granted: boolean;
+    started?: boolean;
+    sampleRate?: number;
+    backgroundActive?: boolean;
+    error?: string;
+  }>;
+  getAudioMatchSnapshot(options?: { includePcm?: boolean }): Promise<AudioMatchCaptureSnapshot>;
+  stopAudioMatchCapture(): Promise<{ stopped: boolean }>;
+  notifyAudioMatchResult(options: { title: string; artist?: string }): Promise<{ ok: boolean }>;
+  setAudioMatchOrbVisible(options: { visible: boolean }): Promise<{ ok: boolean; visible: boolean; hasPermission: boolean }>;
+  updateAudioMatchOrbState(options: AudioMatchOrbStatePayload): Promise<{ ok: boolean }>;
+  startLanDiscovery(): Promise<{ started: boolean }>;
+  stopLanDiscovery(): Promise<{ stopped: boolean }>;
+  getDiscoveredLanPeers(): Promise<{
+    peers: Array<{
+      deviceId: string;
+      deviceName: string;
+      platform: string;
+      hostIp: string;
+      port: number;
+      accountFp: string;
+      paired: boolean;
+      lastSeenMs: number;
+    }>;
+  }>;
+  lanHttpRequest(options: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  }): Promise<{ status: number; body: string; headers?: Record<string, string> }>;
+  startLanHost(): Promise<Record<string, any>>;
+  stopLanHost(): Promise<Record<string, any>>;
+  getLanHostInfo(): Promise<Record<string, any>>;
+  setLanHostAccountSecret(options: { secret: string }): Promise<Record<string, any>>;
+  setLanHostDeviceName(options: { name: string }): Promise<Record<string, any>>;
+  rotateLanHostPin(): Promise<Record<string, any>>;
+  disconnectLanHostClient(options: { deviceId: string }): Promise<Record<string, any>>;
+  updateLanHostSnapshot(options: { snapshot: Record<string, any> }): Promise<{ ok: boolean }>;
+  syncLanHostLocalLibrary(options: { tracks: Array<Record<string, any>> }): Promise<Record<string, any>>;
+  scanQrCode(): Promise<{ scanned: boolean; text: string; content?: string; cancelled: boolean; error?: string }>;
+  addListener(
+    eventName: 'connectHostEvent',
+    listener: (ev: { type: string; data: Record<string, any> }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(eventName: 'insetsChange', listener: (insets: SafeAreaInsets) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'hardwareBack', listener: () => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'tvKey', listener: (ev: { key: string }) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'openNowPlayingIntent', listener: () => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'openPluginIntent', listener: (ev: { pluginId: string }) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'deepLink', listener: (ev: { url: string }) => void): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'updateDownloadProgress',
+    listener: (ev: UpdateDownloadProgressEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioDownloadProgress',
+    listener: (ev: AudioDownloadProgressEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioMatchOrbAction',
+    listener: (ev: AudioMatchOrbActionEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'audioMatchCaptureTick',
+    listener: (ev: AudioMatchCaptureTickEvent) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+const EchoSystemNative = registerPlugin<EchoSystemPluginInterface>('EchoSystem');
+
+const STORAGE_PREFIX = 'puretone_kv:';
+
+function getWebStorage(): Storage | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+let hapticsEnabledState = false;
+
+export const echoSystem = {
+  getHapticsEnabled(): boolean {
+    return hapticsEnabledState;
+  },
+
+  async setHapticsEnabled(enabled: boolean): Promise<void> {
+    hapticsEnabledState = Boolean(enabled);
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.setHapticsEnabled({ enabled: hapticsEnabledState }).catch(() => {});
+    }
+  },
+
+  async kvGetJson<T>(key: string, fallback: T): Promise<T> {
+    try {
+      let raw: string | null = null;
+      if (isDesktopRuntime()) {
+        const res = await tauriSystemBridge.kvGet(key);
+        raw = res?.value ?? null;
+      } else if (Capacitor.isNativePlatform()) {
+        const res = await EchoSystemNative.kvGet({ key });
+        raw = res?.value ?? null;
+      } else {
+        raw = getWebStorage()?.getItem(STORAGE_PREFIX + key) ?? null;
+      }
+      if (!raw) return fallback;
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  },
+
+  async kvSetJson(key: string, value: unknown): Promise<void> {
+    const serialized = JSON.stringify(value);
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.kvSet(key, serialized);
+    } else if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.kvSet({ key, value: serialized });
+    } else {
+      getWebStorage()?.setItem(STORAGE_PREFIX + key, serialized);
+    }
+  },
+
+  async kvDelete(key: string): Promise<void> {
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.kvDelete(key);
+    } else if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.kvDelete({ key });
+    } else {
+      getWebStorage()?.removeItem(STORAGE_PREFIX + key);
+    }
+  },
+
+  async kvKeys(prefix = ''): Promise<string[]> {
+    const cleanPrefix = String(prefix || '');
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.kvKeys(cleanPrefix).catch(() => ({ keys: [] }));
+      return Array.isArray(res?.keys) ? res.keys : [];
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.kvKeys({ prefix: cleanPrefix }).catch(() => ({ keys: [] }));
+      return Array.isArray(res?.keys) ? res.keys : [];
+    }
+    const store = getWebStorage();
+    if (!store) return [];
+    const out: string[] = [];
+    const fullPrefix = STORAGE_PREFIX + cleanPrefix;
+    for (let i = 0; i < store.length; i += 1) {
+      const rawKey = store.key(i);
+      if (rawKey && rawKey.startsWith(fullPrefix)) {
+        out.push(rawKey.slice(STORAGE_PREFIX.length));
+      }
+    }
+    return out;
+  },
+
+  async kvDeleteByPrefix(prefix: string): Promise<number> {
+    const cleanPrefix = String(prefix || '').trim();
+    // Strict safety guard: only allow scoped plugin sandbox prefixes to prevent accidental wipe of accounts/settings
+    if (!cleanPrefix || !cleanPrefix.startsWith('ext.data.') || !cleanPrefix.endsWith(':')) {
+      throw new Error('仅允许按插件隔离前缀（ext.data.<id>:）批量清理存储');
+    }
+    const keys = await this.kvKeys(cleanPrefix);
+    let deleted = 0;
+    for (const k of keys) {
+      if (k.startsWith(cleanPrefix)) {
+        await this.kvDelete(k);
+        deleted += 1;
+      }
+    }
+    return deleted;
+  },
+
+  /** 将全部 KV 数据导出到公共下载目录（Download/听屿/tingyu_backup.json），卸载后可无感恢复。 */
+  async exportPublicBackup(): Promise<{ ok: boolean; bytes: number }> {
+    if (!Capacitor.isNativePlatform()) return { ok: false, bytes: 0 };
+    return EchoSystemNative.exportPublicBackup().catch(() => ({ ok: false, bytes: 0 }));
+  },
+
+  /** 从公共下载目录恢复 KV 数据（仅写入本地尚不存在的 key，避免覆盖新数据）。 */
+  async importPublicBackup(): Promise<{ found: boolean; imported: number }> {
+    if (!Capacitor.isNativePlatform()) return { found: false, imported: 0 };
+    return EchoSystemNative.importPublicBackup().catch(() => ({ found: false, imported: 0 }));
+  },
+
+  async getInsets(): Promise<SafeAreaInsets> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.getInsets();
+    }
+    return { top: 0, bottom: 0, left: 0, right: 0, imeBottom: 0 };
+  },
+
+  async setStatusBarStyle(darkIcons: boolean): Promise<void> {
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.setWindowTheme(!darkIcons).catch(() => {});
+      return;
+    }
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.setStatusBarStyle({ darkIcons }).catch(() => {});
+    }
+  },
+
+  async notifyFirstFrameReady(): Promise<void> {
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.notifyFirstFrameReady().catch(() => {});
+    }
+  },
+
+  async setScreenOrientation(
+    mode: 'portrait' | 'landscape',
+    options?: { fluidColors?: string[]; useCurtain?: boolean; autoDismissMs?: number },
+  ): Promise<{ rotated: boolean; transitionId: number }> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.setScreenOrientation({
+        mode,
+        fluidColors: options?.fluidColors,
+        useCurtain: options?.useCurtain ?? true,
+        autoDismissMs: options?.autoDismissMs,
+      }).catch(() => ({ rotated: false, transitionId: 0 }));
+      return {
+        rotated: Boolean(res?.rotated),
+        transitionId: Number(res?.transitionId || 0),
+      };
+    }
+    return { rotated: false, transitionId: 0 };
+  },
+
+  async completeOrientationTransition(transitionId = 0): Promise<void> {
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.completeOrientationTransition({ transitionId }).catch(() => {});
+    }
+  },
+
+  async setKeepScreenOn(enabled: boolean): Promise<{ enabled: boolean }> {
+    const flag = Boolean(enabled);
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.setKeepScreenOn({ enabled: flag }).catch(() => ({ enabled: false }));
+      return { enabled: Boolean(res?.enabled) };
+    }
+    return { enabled: flag };
+  },
+
+  async checkLockScreenOverlayPermission(): Promise<boolean> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.checkLockScreenOverlayPermission().catch(() => ({ granted: false }));
+      return Boolean(res?.granted);
+    }
+    return true;
+  },
+
+  async openLockScreenPermissionSettings(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.openLockScreenPermissionSettings().catch(() => ({ opened: false }));
+    return Boolean(res?.opened);
+  },
+
+  async getDesktopLyricsConfig(): Promise<DesktopLyricsConfigResult> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.getDesktopLyricsConfig().catch(() => ({
+        enabled: false,
+        locked: false,
+        dualLine: true,
+        fontSize: 'standard',
+        colorPreset: 'dynamic',
+        hasPermission: false,
+      }));
+    }
+    return {
+      enabled: false,
+      locked: false,
+      dualLine: true,
+      fontSize: 'standard',
+      colorPreset: 'dynamic',
+      style: 'glass',
+      showInForeground: false,
+      hasPermission: true,
+    };
+  },
+
+  async setDesktopLyricsConfig(options: DesktopLyricsConfigPayload): Promise<DesktopLyricsConfigResult> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.setDesktopLyricsConfig(options).catch(() => ({
+        enabled: Boolean(options.enabled),
+        locked: Boolean(options.locked),
+        dualLine: options.dualLine ?? true,
+        fontSize: options.fontSize ?? 'standard',
+        colorPreset: options.colorPreset ?? 'dynamic',
+        style: options.style ?? 'glass',
+        showInForeground: Boolean(options.showInForeground),
+        needsOverlayPermission: false,
+      }));
+    }
+    return {
+      enabled: Boolean(options.enabled),
+      locked: Boolean(options.locked),
+      dualLine: options.dualLine ?? true,
+      fontSize: options.fontSize ?? 'standard',
+      colorPreset: options.colorPreset ?? 'dynamic',
+      style: options.style ?? 'glass',
+      showInForeground: Boolean(options.showInForeground),
+      needsOverlayPermission: false,
+    };
+  },
+
+  async unlockDesktopLyrics(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return true;
+    const res = await EchoSystemNative.unlockDesktopLyrics().catch(() => ({ unlocked: false }));
+    return Boolean(res?.unlocked);
+  },
+
+  async previewDesktopLyrics(durationMs = 5000): Promise<{ shown: boolean; needsOverlayPermission: boolean }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { shown: false, needsOverlayPermission: false };
+    }
+    const res = await EchoSystemNative.previewDesktopLyrics({ durationMs }).catch(() => ({
+      shown: false,
+      needsOverlayPermission: false,
+    }));
+    return {
+      shown: Boolean(res?.shown),
+      needsOverlayPermission: Boolean(res?.needsOverlayPermission),
+    };
+  },
+
+  haptic(style: HapticStyle = 'light'): void {
+    if (!hapticsEnabledState) return;
+    if (Capacitor.isNativePlatform()) {
+      void EchoSystemNative.haptic({ style }).catch(() => {});
+    } else if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(style === 'heavy' ? 18 : style === 'medium' ? 10 : 6);
+    }
+  },
+
+  async moveToBackground(): Promise<void> {
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.windowAction('hideToTray').catch(() => {});
+      return;
+    }
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.moveToBackground().catch(() => {});
+    }
+  },
+
+  async exitApp(): Promise<void> {
+    if (isDesktopRuntime()) {
+      await tauriSystemBridge.exitApp().catch(() => {});
+    } else if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.exitApp().catch(() => {});
+    } else if (typeof window !== 'undefined') {
+      window.close();
+    }
+  },
+
+  async getLaunchFlags({ consumeLaunch = false } = {}): Promise<AppLaunchFlags> {
+    const fallback = { openNowPlaying: false, pendingDeepLink: '', versionName, versionCode: 2 };
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.getLaunchFlags().catch(() => fallback);
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.getLaunchFlags({ consumeLaunch }).catch(() => fallback);
+    }
+    return isDesktopUiMode() ? fallback : { ...fallback, coldStart: consumeLaunch };
+  },
+
+  async checkNotificationPermission(): Promise<{ granted: boolean; systemEnabled: boolean; runtimeGranted: boolean }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.checkNotificationPermission().catch(() => ({
+        granted: false,
+        systemEnabled: false,
+        runtimeGranted: false,
+      }));
+    }
+    return { granted: true, systemEnabled: true, runtimeGranted: true };
+  },
+
+  async requestNotificationPermission(): Promise<boolean> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.requestNotificationPermission().catch(() => ({ granted: false }));
+      return Boolean(res?.granted);
+    }
+    return true;
+  },
+
+  async checkLocalAudioPermission(): Promise<boolean> {
+    if (isDesktopRuntime()) return true;
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.checkLocalAudioPermission().catch(() => ({ granted: false }));
+      return Boolean(res?.granted);
+    }
+    return false;
+  },
+
+  async requestLocalAudioPermission(): Promise<boolean> {
+    if (isDesktopRuntime()) return true;
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.requestLocalAudioPermission().catch(() => ({ granted: false }));
+      return Boolean(res?.granted);
+    }
+    return false;
+  },
+
+  async pickLocalAudioFolder(): Promise<PickedLocalFolderResult> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.pickLocalAudioFolder().catch((): PickedLocalFolderResult => ({ cancelled: true }));
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.pickLocalAudioFolder().catch(
+        (): PickedLocalFolderResult => ({ cancelled: true }),
+      );
+      return {
+        cancelled: Boolean(res?.cancelled),
+        treeUri: res?.treeUri,
+        path: res?.path,
+        label: res?.label,
+      };
+    }
+    return { cancelled: true };
+  },
+
+  async pickLocalAudioFiles(): Promise<PickedLocalFilesResult> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge
+        .pickLocalAudioFiles()
+        .catch((): PickedLocalFilesResult => ({ cancelled: true, paths: [] }));
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.pickLocalAudioFiles().catch(
+        (): PickedLocalFilesResult => ({ cancelled: true, paths: [] }),
+      );
+      return {
+        cancelled: Boolean(res?.cancelled),
+        paths: Array.isArray(res?.paths) ? res.paths : [],
+      };
+    }
+    return { cancelled: true, paths: [] };
+  },
+
+  async probeUploadAudioFile(pathOrUri: string): Promise<UploadAudioProbeResult> {
+    const clean = String(pathOrUri || '').trim();
+    if (!clean) throw new Error('文件路径为空');
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.probeUploadAudioFile(clean);
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.probeUploadAudioFile({ uri: clean });
+    }
+    throw new Error('当前环境不支持原生文件流探测');
+  },
+
+  async readAudioFileSliceBase64(pathOrUri: string, offset: number, length: number): Promise<FileSliceBase64Result> {
+    const clean = String(pathOrUri || '').trim();
+    if (!clean) throw new Error('文件路径为空');
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.readFileSliceBase64(clean, offset, length);
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.readAudioFileSliceBase64({ uri: clean, offset, length });
+    }
+    throw new Error('当前环境不支持原生切片读取');
+  },
+
+  async scanUploadFolderPaths(folderPathOrTreeUri: string): Promise<ScanUploadFolderResult> {
+    const clean = String(folderPathOrTreeUri || '').trim();
+    if (!clean) return { paths: [], skippedTooLarge: 0, skippedUnsupported: 0 };
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.scanUploadFolderPaths(clean);
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.scanUploadFolderPaths({ treeUri: clean });
+    }
+    return { paths: [], skippedTooLarge: 0, skippedUnsupported: 0 };
+  },
+
+  async probeLocalAudioPaths(paths: string[]): Promise<LocalAudioTrackInfo[]> {
+    if (!isDesktopRuntime() || !paths.length) return [];
+    const raw = await tauriSystemBridge.probeLocalAudioPaths(paths).catch(() => []);
+    return (Array.isArray(raw) ? raw : []).map((t) => ({
+      ...t,
+      coverUrl: t.coverDataUrl || t.coverUrl || (t.coverFilePath ? tauriConvertFileSrc(t.coverFilePath) : ''),
+    }));
+  },
+
+  async importDroppedAudio(fileName: string, dataBase64: string): Promise<LocalAudioTrackInfo | null> {
+    if (!isDesktopRuntime()) return null;
+    try {
+      const t = await tauriSystemBridge.importDroppedAudio(fileName, dataBase64);
+      return {
+        ...t,
+        coverUrl: t.coverDataUrl || t.coverUrl || (t.coverFilePath ? tauriConvertFileSrc(t.coverFilePath) : ''),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async readLocalCoverDataUrl(filePath: string): Promise<string | null> {
+    if (!isDesktopRuntime() || !filePath?.trim()) return null;
+    return tauriSystemBridge.readCoverDataUrl(filePath.trim()).catch(() => null);
+  },
+
+  async revealFileInFolder(filePath: string): Promise<boolean> {
+    if (!isDesktopRuntime() || !filePath?.trim()) return false;
+    const res = await tauriSystemBridge.revealInFolder(filePath.trim()).catch(() => ({ opened: false }));
+    return Boolean(res?.opened);
+  },
+
+  async scanLocalAudio(options?: LocalAudioScanOptions): Promise<LocalAudioScanResult> {
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.scanLocalAudio(options || {}).catch(() => ({
+        granted: true,
+        tracks: [],
+        total: 0,
+        folders: [],
+      }));
+      const rawTracks = Array.isArray(res?.tracks) ? res.tracks : [];
+      const tracks = rawTracks.map((t: LocalAudioTrackInfo) => ({
+        ...t,
+        coverUrl: t.coverDataUrl || t.coverUrl || (t.coverFilePath ? tauriConvertFileSrc(t.coverFilePath) : ''),
+      }));
+      return {
+        granted: Boolean(res?.granted),
+        tracks,
+        total: Number(res?.total || tracks.length || 0),
+        folders: Array.isArray(res?.folders) ? res.folders : [],
+      };
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.scanLocalAudio(options || {}).catch(() => ({
+        granted: false,
+        tracks: [],
+        total: 0,
+        folders: [],
+      }));
+      const rawTracks = Array.isArray(res?.tracks) ? res.tracks : [];
+      const tracks = rawTracks.map((t: LocalAudioTrackInfo) => ({
+        ...t,
+        coverUrl: t.coverUrl || (t.coverFilePath ? Capacitor.convertFileSrc(t.coverFilePath) : ''),
+      }));
+      return {
+        granted: Boolean(res?.granted),
+        tracks,
+        total: Number(res?.total || tracks.length || 0),
+        folders: Array.isArray(res?.folders) ? res.folders : [],
+      };
+    }
+    return { granted: false, tracks: [], total: 0, folders: [] };
+  },
+
+  async downloadAudioFile(options: DownloadAudioFileOptions): Promise<DownloadAudioFileResult> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.downloadAudioFile(options);
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.downloadAudioFile(options);
+    }
+    throw new Error('当前非客户端环境，仅支持在客户端中下载音频到本机');
+  },
+
+  async cancelAudioDownload(taskId: string): Promise<{ cancelled: boolean }> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.cancelAudioDownload(taskId).catch(() => ({ cancelled: false }));
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.cancelAudioDownload({ taskId }).catch(() => ({ cancelled: false }));
+    }
+    return { cancelled: true };
+  },
+
+  async isIgnoringBatteryOptimizations(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return true;
+    const res = await EchoSystemNative.isIgnoringBatteryOptimizations().catch(() => ({ ignored: false }));
+    return Boolean(res?.ignored);
+  },
+
+  async openBatteryOptimizationSettings(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.openBatteryOptimizationSettings().catch(() => ({ opened: false }));
+    return Boolean(res?.opened);
+  },
+
+  async openAppNotificationSettings(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.openAppNotificationSettings().catch(() => ({ opened: false }));
+    return Boolean(res?.opened);
+  },
+
+  async getSnapshotCacheStats(): Promise<SnapshotCacheStats> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.getSnapshotCacheStats().catch(() => ({ usedBytes: 0, playlistCount: 0 }));
+    }
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.getSnapshotCacheStats().catch(() => ({ usedBytes: 0, playlistCount: 0 }));
+    }
+    const store = getWebStorage();
+    if (!store) return { usedBytes: 0, playlistCount: 0 };
+    let usedBytes = 0;
+    let playlistCount = 0;
+    const prefixes = [
+      `${STORAGE_PREFIX}playlist.snap.v1:`,
+      `${STORAGE_PREFIX}playlists.list.v1:`,
+      `${STORAGE_PREFIX}daily.recommend.v1:`,
+      `${STORAGE_PREFIX}playlist.covers.`,
+    ];
+    for (let i = 0; i < store.length; i += 1) {
+      const k = store.key(i);
+      if (!k || !prefixes.some((p) => k.startsWith(p))) continue;
+      const v = store.getItem(k) || '';
+      usedBytes += v.length * 2;
+      if (k.startsWith(`${STORAGE_PREFIX}playlist.snap.v1:`)) playlistCount += 1;
+    }
+    return { usedBytes, playlistCount };
+  },
+
+  async clearSnapshotCache(): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.clearSnapshotCache().catch(() => ({ cleared: false }));
+      return Boolean(res?.cleared);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.clearSnapshotCache().catch(() => ({ cleared: false }));
+      return Boolean(res?.cleared);
+    }
+    const store = getWebStorage();
+    if (!store) return true;
+    const prefixes = [
+      `${STORAGE_PREFIX}playlist.snap.v1:`,
+      `${STORAGE_PREFIX}playlists.list.v1:`,
+      `${STORAGE_PREFIX}daily.recommend.v1:`,
+      `${STORAGE_PREFIX}playlist.covers.`,
+    ];
+    const toRemove: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const k = store.key(i);
+      if (k && prefixes.some((p) => k.startsWith(p))) toRemove.push(k);
+    }
+    for (const k of toRemove) store.removeItem(k);
+    return true;
+  },
+
+  async openAppDetailsSettings(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.openAppDetailsSettings().catch(() => ({ opened: false }));
+    return Boolean(res?.opened);
+  },
+
+  async openExternalUrl(url: string): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.openExternalUrl(url).catch(() => ({ opened: false }));
+      return Boolean(res?.opened);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.openExternalUrl({ url }).catch(() => ({ opened: false }));
+      return Boolean(res?.opened);
+    }
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener');
+      return true;
+    }
+    return false;
+  },
+
+  async downloadAndInstallApk(
+    urlOrOptions:
+      | string
+      | {
+          url?: string;
+          candidates?: UpdateDownloadCandidate[];
+          fileName?: string;
+          expectedSha256?: string;
+          expectedSizeBytes?: number;
+        },
+    fileName?: string,
+  ): Promise<{ started: boolean; needsInstallPermission?: boolean; message?: string }> {
+    const opts =
+      typeof urlOrOptions === 'string'
+        ? { url: urlOrOptions, fileName }
+        : urlOrOptions;
+    const primaryUrl = opts.candidates?.[0]?.url || opts.url || '';
+    if (!Capacitor.isNativePlatform()) {
+      if (typeof window !== 'undefined' && primaryUrl) window.open(primaryUrl, '_blank', 'noopener');
+      return { started: false, message: '已在浏览器打开下载链接' };
+    }
+    return EchoSystemNative.downloadAndInstallApk(opts);
+  },
+
+  async cancelUpdateDownload(): Promise<{ cancelled: boolean }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.cancelUpdateDownload().catch(() => ({ cancelled: false }));
+    }
+    return { cancelled: false };
+  },
+
+  async onUpdateDownloadProgress(cb: (ev: UpdateDownloadProgressEvent) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('updateDownloadProgress', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async copyToClipboard(text: string): Promise<void> {
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.copyToClipboard({ text });
+    } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      await navigator.clipboard.writeText(text).catch(() => {});
+    }
+  },
+
+  async isWeChatInstalled(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.isWeChatInstalled().catch(() => ({ installed: false }));
+    return Boolean(res?.installed);
+  },
+
+  async launchKugouWithQr(
+    base64Image: string,
+  ): Promise<{ launched: boolean; savedToGallery: boolean; appName?: string; message?: string }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { launched: false, savedToGallery: false, message: '请使用手机端酷狗扫描二维码登录' };
+    }
+    return EchoSystemNative.launchKugouWithQr({ base64Image });
+  },
+
+  async launchWeChatScanWithQr(
+    base64Image: string,
+  ): Promise<{ launched: boolean; savedToGallery: boolean; message?: string }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { launched: false, savedToGallery: false, message: '仅支持在 Android 真机拉起微信' };
+    }
+    return EchoSystemNative.launchWeChatScanWithQr({ base64Image });
+  },
+
+  async saveImageToGallery(base64Image: string, fileName?: string): Promise<boolean> {
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.saveImageToPictures(base64Image, fileName).catch(() => ({ saved: false }));
+      return Boolean(res?.saved);
+    }
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.saveImageToGallery({ base64Image, fileName }).catch(() => ({ saved: false }));
+      return Boolean(res?.saved);
+    }
+    if (typeof document !== 'undefined') {
+      const a = document.createElement('a');
+      a.href = base64Image;
+      a.download = fileName || `MELUNE_Poster_${Date.now()}.png`;
+      a.click();
+      return true;
+    }
+    return false;
+  },
+
+  async shareImage(base64Image: string, title = '分享歌词海报'): Promise<{ launched: boolean; message?: string }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.shareImage({ base64Image, title }).catch(() => ({ launched: false, message: '分享失败' }));
+    }
+    const ok = await this.saveImageToGallery(base64Image);
+    return { launched: ok, message: ok ? '已保存高清海报图片' : '浏览器暂不支持系统分享' };
+  },
+
+  async shareQrToWeChat(base64Image: string): Promise<{ launched: boolean; message?: string }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { launched: false, message: '仅支持在 Android 真机分享至微信' };
+    }
+    return EchoSystemNative.shareQrToWeChat({ base64Image });
+  },
+
+  async startAudioMatchCapture(
+    options: number | { maxDurationMs?: number; background?: boolean; floatingCapsule?: boolean } = 12000,
+  ): Promise<{
+    granted: boolean;
+    started?: boolean;
+    sampleRate?: number;
+    backgroundActive?: boolean;
+    error?: string;
+  }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { granted: false, started: false, error: '仅支持在 Android 真机进行听歌识曲录音' };
+    }
+    const payload =
+      typeof options === 'number'
+        ? { maxDurationMs: options, background: false, floatingCapsule: false }
+        : {
+            maxDurationMs: options.maxDurationMs ?? 12000,
+            background: Boolean(options.background),
+            floatingCapsule: Boolean(options.floatingCapsule),
+          };
+    return EchoSystemNative.startAudioMatchCapture(payload)
+      .then((res: any) => ({
+        granted: Boolean(res?.granted ?? res?.permissionGranted),
+        started: Boolean(res?.started),
+        sampleRate: Number(res?.sampleRate || 8000),
+        backgroundActive: Boolean(res?.backgroundActive),
+        error: res?.error,
+      }))
+      .catch((err: any) => ({
+        granted: false,
+        started: false,
+        error: err?.message || '无法启动麦克风录音',
+      }));
+  },
+
+  async getAudioMatchSnapshot(includePcm = true): Promise<AudioMatchCaptureSnapshot> {
+    if (!Capacitor.isNativePlatform()) {
+      return { bytesCount: 0, durationMs: 0, level: 0, pcmBase64: '', active: false };
+    }
+    return EchoSystemNative.getAudioMatchSnapshot({ includePcm })
+      .then((res: any) => ({
+        bytesCount: Number(res?.bytesCount || 0),
+        durationMs: Number(res?.durationMs || 0),
+        level: Number(res?.level || 0),
+        pcmBase64: String(res?.pcmBase64 || ''),
+        active: Boolean(res?.active ?? res?.isRecording),
+      }))
+      .catch(() => ({
+        bytesCount: 0,
+        durationMs: 0,
+        level: 0,
+        pcmBase64: '',
+        active: false,
+      }));
+  },
+
+  async stopAudioMatchCapture(): Promise<{ stopped: boolean }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { stopped: true };
+    }
+    return EchoSystemNative.stopAudioMatchCapture().catch(() => ({ stopped: true }));
+  },
+
+  async notifyAudioMatchResult(title: string, artist = ''): Promise<boolean> {
+    if (!Capacitor.isNativePlatform() || !title.trim()) return false;
+    const res = await EchoSystemNative.notifyAudioMatchResult({
+      title: title.trim(),
+      artist: artist.trim(),
+    }).catch(() => ({ ok: false }));
+    return Boolean(res?.ok);
+  },
+
+  async setAudioMatchOrbVisible(visible: boolean): Promise<{ ok: boolean; visible: boolean; hasPermission: boolean }> {
+    if (!Capacitor.isNativePlatform()) {
+      return { ok: false, visible: false, hasPermission: false };
+    }
+    return EchoSystemNative.setAudioMatchOrbVisible({ visible: Boolean(visible) }).catch(() => ({
+      ok: false,
+      visible: false,
+      hasPermission: false,
+    }));
+  },
+
+  async updateAudioMatchOrbState(payload: AudioMatchOrbStatePayload): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const res = await EchoSystemNative.updateAudioMatchOrbState(payload).catch(() => ({ ok: false }));
+    return Boolean(res?.ok);
+  },
+
+  async onAudioMatchOrbAction(cb: (ev: AudioMatchOrbActionEvent) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('audioMatchOrbAction', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onAudioMatchCaptureTick(cb: (ev: AudioMatchCaptureTickEvent) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('audioMatchCaptureTick', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onInsetsChange(cb: (insets: SafeAreaInsets) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('insetsChange', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onHardwareBack(cb: () => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('hardwareBack', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onOpenNowPlayingIntent(cb: () => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('openNowPlayingIntent', cb);
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onOpenPluginIntent(cb: (pluginId: string) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('openPluginIntent', (ev) => {
+        const pid = String(ev?.pluginId || '').trim();
+        if (pid) cb(pid);
+      });
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onDeepLink(cb: (url: string) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.onDeepLink((ev) => {
+        if (ev?.url) cb(ev.url);
+      });
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('deepLink', (ev) => {
+        if (ev?.url) cb(ev.url);
+      });
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async onAudioDownloadProgress(cb: (ev: AudioDownloadProgressEvent) => void): Promise<() => void> {
+    if (isDesktopRuntime()) {
+      return tauriSystemBridge.onAudioDownloadProgress((ev) => {
+        if (ev?.taskId) cb(ev);
+      });
+    }
+    if (Capacitor.isNativePlatform()) {
+      const h = await EchoSystemNative.addListener('audioDownloadProgress', (ev) => {
+        if (ev?.taskId) cb(ev as AudioDownloadProgressEvent);
+      });
+      return () => void h.remove();
+    }
+    return () => {};
+  },
+
+  async getDeviceRomInfo(): Promise<DeviceRomInfo> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.getDeviceRomInfo().catch(() => ({
+        rom: 'aosp' as DeviceRomId,
+        romDisplayName: 'Android 原生 / 其他系统',
+        manufacturer: '',
+        brand: '',
+        model: '',
+        sdkInt: 34,
+        batteryOptimizationIgnored: false,
+      }));
+    }
+    return {
+      rom: 'aosp',
+      romDisplayName: 'Web Preview',
+      manufacturer: 'Web',
+      brand: 'Web',
+      model: 'Browser',
+      sdkInt: 35,
+      batteryOptimizationIgnored: true,
+    };
+  },
+
+  async checkOriginPlayer(enable?: boolean, resend = false): Promise<OriginPlayerStatus | null> {
+    if (!Capacitor.isNativePlatform()) return null;
+    const options = enable === undefined ? {} : { enable };
+    return EchoSystemNative.checkOriginPlayer(resend ? { ...options, resend: true } : options).catch(() => null);
+  },
+
+  async openOriginSettings(permission = false): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    return EchoSystemNative.openOriginSettings({ permission }).then(res => res.opened).catch(() => false);
+  },
+
+  async requestPlaybackTile(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    return EchoSystemNative.requestPlaybackTile().then(({ added }) => added).catch(() => false);
+  },
+
+  async openOemBackgroundSettings(): Promise<{ opened: boolean; target?: string }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.openOemBackgroundSettings().catch(() => ({ opened: false }));
+    }
+    return { opened: false };
+  },
+
+  async startLanDiscovery(): Promise<{ started: boolean }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.startLanDiscovery().catch(() => ({ started: false }));
+    }
+    return { started: false };
+  },
+
+  async stopLanDiscovery(): Promise<{ stopped: boolean }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.stopLanDiscovery().catch(() => ({ stopped: false }));
+    }
+    return { stopped: true };
+  },
+
+  async getDiscoveredLanPeers(): Promise<
+    Array<{
+      deviceId: string;
+      deviceName: string;
+      platform: string;
+      hostIp: string;
+      port: number;
+      accountFp: string;
+      paired: boolean;
+      lastSeenMs: number;
+    }>
+  > {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.getDiscoveredLanPeers().catch(() => ({ peers: [] }));
+      return Array.isArray(res?.peers) ? res.peers : [];
+    }
+    return [];
+  },
+
+  async lanHttpRequest(options: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  }): Promise<{ status: number; body: string; headers: Record<string, string> }> {
+    if (Capacitor.isNativePlatform()) {
+      const res = await EchoSystemNative.lanHttpRequest(options);
+      return {
+        status: Number(res?.status || 0),
+        body: String(res?.body || ''),
+        headers: (res?.headers as Record<string, string>) || {},
+      };
+    }
+    return { status: 0, body: '', headers: {} };
+  },
+
+  async startLanHost(): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.startLanHost().catch(() => null);
+    }
+    return null;
+  },
+
+  async stopLanHost(): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.stopLanHost().catch(() => null);
+    }
+    return null;
+  },
+
+  async getLanHostInfo(): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.getLanHostInfo().catch(() => null);
+    }
+    return null;
+  },
+
+  async setLanHostAccountSecret(secret: string): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.setLanHostAccountSecret({ secret }).catch(() => null);
+    }
+    return null;
+  },
+
+  async setLanHostDeviceName(name: string): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.setLanHostDeviceName({ name }).catch(() => null);
+    }
+    return null;
+  },
+
+  async rotateLanHostPin(): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.rotateLanHostPin().catch(() => null);
+    }
+    return null;
+  },
+
+  async disconnectLanHostClient(deviceId: string): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.disconnectLanHostClient({ deviceId }).catch(() => null);
+    }
+    return null;
+  },
+
+  async updateLanHostSnapshot(snapshot: Record<string, any>): Promise<void> {
+    if (Capacitor.isNativePlatform()) {
+      await EchoSystemNative.updateLanHostSnapshot({ snapshot }).catch(() => {});
+    }
+  },
+
+  async syncLanHostLocalLibrary(tracks: Array<Record<string, any>>): Promise<Record<string, any> | null> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.syncLanHostLocalLibrary({ tracks }).catch(() => null);
+    }
+    return null;
+  },
+
+  async onConnectHostEvent(
+    cb: (ev: { type: string; data: Record<string, any> }) => void,
+  ): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const handle = await EchoSystemNative.addListener('connectHostEvent', cb);
+      return () => {
+        void handle.remove();
+      };
+    }
+    return () => {};
+  },
+
+  async onTvKey(cb: (key: string) => void): Promise<() => void> {
+    if (Capacitor.isNativePlatform()) {
+      const handle = await EchoSystemNative.addListener('tvKey', (ev) => {
+        if (ev?.key) cb(String(ev.key));
+      });
+      return () => {
+        void handle.remove();
+      };
+    }
+    return () => {};
+  },
+
+  async scanQrCode(): Promise<{ scanned: boolean; text: string; content: string; cancelled: boolean; error?: string }> {
+    if (Capacitor.isNativePlatform()) {
+      return EchoSystemNative.scanQrCode()
+        .then((res) => ({
+          scanned: Boolean(res?.scanned),
+          text: String(res?.text || ''),
+          content: String(res?.text || ''),
+          cancelled: Boolean(res?.cancelled),
+          error: res?.error,
+        }))
+        .catch(() => ({
+          scanned: false,
+          text: '',
+          content: '',
+          cancelled: true,
+          error: '扫码初始化失败，请确认已开启相机权限',
+        }));
+    }
+    return { scanned: false, text: '', content: '', cancelled: true, error: '当前环境不支持相机扫码' };
+  },
+
+  async saveBackupJsonFile(
+    defaultName: string,
+    content: string,
+  ): Promise<{ saved: boolean; cancelled?: boolean; path?: string }> {
+    const safeName = (defaultName || 'melune-backup.json').trim().endsWith('.json')
+      ? (defaultName || 'melune-backup.json').trim()
+      : `${(defaultName || 'melune-backup').trim()}.json`;
+    if (isDesktopRuntime()) {
+      const res = await tauriSystemBridge.saveTextFile(safeName, content);
+      return {
+        saved: Boolean(res?.saved),
+        cancelled: !res?.saved,
+        path: res?.path,
+      };
+    }
+    if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
+      const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeName;
+      a.click();
+      URL.revokeObjectURL(url);
+      return { saved: true };
+    }
+    return { saved: false };
+  },
+};

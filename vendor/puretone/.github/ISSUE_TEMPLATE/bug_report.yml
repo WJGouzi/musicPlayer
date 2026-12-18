@@ -1,0 +1,50 @@
+name: Bug Report / 问题反馈
+description: 反馈 Android 或 Windows PC 端播放、音频、蓝牙、多端接力或界面异常
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 使用平台 / Platform
+      options:
+        - Android 手机 (Phone)
+        - Android 平板 / 折叠屏 (Tablet / Foldable)
+        - Windows 11 / 10 PC 桌面端（安装版）
+        - Windows 11 / 10 PC 桌面端（绿色便携版）
+        - 双端联动（听屿接力 MELUNE Connect）
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 听屿版本号 / App Version
+      placeholder: "例如 v2.8.1-beta.4 / desktop-v2.8.1-beta.4"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统信息 / Device & OS
+      placeholder: "例如 小米 14 (HyperOS 2 / Android 15) 或 Windows 11 24H2 + 蓝牙耳机型号"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / Description & Steps to Reproduce
+      placeholder: |
+        1. 打开听屿并播放...
+        2. 接着操作...
+        3. 实际表现与预期表现分别是？
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 截图、日志或补充说明 / Screenshots or Extra Context
+      placeholder: 可直接拖入截图、录屏，或粘贴设置/插件诊断日志。

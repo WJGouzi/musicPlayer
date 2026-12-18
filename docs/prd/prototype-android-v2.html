@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>听屿 Android v2 · 液态玻璃原型（复用 puretone 方案）</title>
+<style>
+  :root{
+    --ink:#0a0e14;
+    --glass-bg:rgba(255,255,255,.09);
+    --glass-brd:rgba(255,255,255,.16);
+    --text:#f4f6fb;
+    --muted:rgba(244,246,251,.62);
+    --faint:rgba(244,246,251,.36);
+    --amber:#f6c177;
+    --mint:#7fe3c0;
+    --sky:#7fb2ff;
+    --violet:#c79bff;
+    --radius:26px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  body{
+    font-family:-apple-system,"PingFang SC","Noto Sans SC","Segoe UI",Roboto,sans-serif;
+    background:
+      radial-gradient(1200px 600px at 15% -10%, #1a2740 0%, transparent 60%),
+      radial-gradient(900px 500px at 85% 0%, #2a1c3a 0%, transparent 55%),
+      #06080c;
+    color:var(--text);
+    min-height:100vh;
+    padding:40px 28px 80px;
+  }
+  .page-head{max-width:1500px;margin:0 auto 30px}
+  .page-head h1{font-size:26px;font-weight:800;letter-spacing:.5px}
+  .page-head h1 span{color:var(--amber)}
+  .page-head p{color:var(--muted);margin-top:10px;font-size:14px;line-height:1.7;max-width:960px}
+  .tokens{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+  .token{
+    display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);
+    padding:7px 13px;border-radius:999px;border:1px solid var(--glass-brd);
+    background:var(--glass-bg);backdrop-filter:blur(12px);
+  }
+  .swatch{width:14px;height:14px;border-radius:5px;box-shadow:0 0 0 1px rgba(255,255,255,.18) inset}
+
+  .board{max-width:1500px;margin:0 auto;display:flex;flex-wrap:wrap;gap:42px 34px;justify-content:flex-start}
+  .slot{width:300px}
+  .slot .cap{margin-top:14px;font-size:13px;font-weight:700;color:var(--text)}
+  .slot .cap small{display:block;font-weight:500;color:var(--faint);margin-top:4px;font-size:12px;line-height:1.6}
+
+  /* ---------- phone frame ---------- */
+  .phone{
+    position:relative;width:300px;height:640px;border-radius:44px;
+    background:#000;padding:9px;
+    box-shadow:0 30px 70px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.09);
+  }
+  .screen{
+    position:relative;width:100%;height:100%;border-radius:36px;overflow:hidden;
+    background:#0b1018;
+  }
+  .wall{position:absolute;inset:0;z-index:0}
+  .wall.w1{background:radial-gradient(120% 75% at 20% 0%,#3d2b57 0%,transparent 55%),radial-gradient(120% 70% at 90% 20%,#123a52 0%,transparent 60%),linear-gradient(180deg,#0e1622,#080b11)}
+  .wall.w2{background:radial-gradient(120% 70% at 80% 0%,#5a2f3d 0%,transparent 55%),radial-gradient(110% 70% at 10% 30%,#233a5e 0%,transparent 60%),linear-gradient(180deg,#120f18,#080a10)}
+  .wall.w3{background:radial-gradient(130% 80% at 50% 0%,#1f4a45 0%,transparent 55%),radial-gradient(110% 70% at 95% 30%,#3a2a55 0%,transparent 55%),linear-gradient(180deg,#0c1418,#070a0e)}
+  .wall.w4{background:radial-gradient(130% 80% at 30% 0%,#4a3320 0%,transparent 55%),radial-gradient(110% 70% at 90% 30%,#2b2140 0%,transparent 55%),linear-gradient(180deg,#120f0c,#08090c)}
+  .wall.blur-art::after{
+    content:"";position:absolute;inset:-20% -20% 30% -20%;
+    background-size:cover;background-position:center;filter:blur(60px) saturate(150%) brightness(.6);
+    opacity:.8;
+  }
+  .status{
+    position:relative;z-index:5;display:flex;justify-content:space-between;align-items:center;
+    padding:14px 22px 0;font-size:12px;font-weight:700;color:#fff;letter-spacing:.3px;
+  }
+  .notch{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:86px;height:22px;border-radius:0 0 16px 16px;background:#000;z-index:6}
+
+  .content{position:relative;z-index:4;padding:8px 18px 0;height:calc(100% - 40px);overflow:hidden}
+  .scroll{height:100%;overflow:hidden}
+
+  .glass{
+    background:var(--glass-bg);border:1px solid var(--glass-brd);
+    backdrop-filter:blur(22px) saturate(170%);
+    box-shadow:0 10px 30px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.2);
+  }
+
+  /* header */
+  .app-head{display:flex;align-items:center;justify-content:space-between;margin:8px 2px 14px}
+  .app-head .brand{font-size:19px;font-weight:800;letter-spacing:.5px}
+  .app-head .brand i{color:var(--amber);font-style:normal}
+  .icon-btn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:14px;color:#fff}
+  .avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#f6c177,#c79bff)}
+
+  /* hero */
+  .hero{position:relative;border-radius:22px;overflow:hidden;height:180px;margin-bottom:16px}
+  .hero img{width:100%;height:100%;object-fit:cover}
+  .hero .ov{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.05),rgba(0,0,0,.72))}
+  .hero .txt{position:absolute;left:16px;bottom:14px;right:16px}
+  .hero .tag{font-size:10.5px;font-weight:700;color:var(--amber);letter-spacing:1.5px}
+  .hero .t1{font-size:20px;font-weight:800;margin:4px 0 2px}
+  .hero .t2{font-size:11.5px;color:var(--muted)}
+  .hero .play{position:absolute;right:14px;bottom:14px;width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.92);color:#111;display:grid;place-items:center;font-size:16px}
+
+  .sec-title{display:flex;justify-content:space-between;align-items:baseline;margin:4px 2px 10px}
+  .sec-title b{font-size:15px;font-weight:800}
+  .sec-title span{font-size:11.5px;color:var(--faint)}
+
+  .chips{overflow:hidden;display:flex;gap:10px;margin-bottom:14px}
+  .card-art{width:112px;flex:none}
+  .card-art img{width:112px;height:112px;border-radius:16px;object-fit:cover;box-shadow:0 10px 24px rgba(0,0,0,.5)}
+  .card-art .n{font-size:12.5px;font-weight:700;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card-art .a{font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+
+  /* song rows */
+  .row{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:16px}
+  .row+.row{margin-top:2px}
+  .row img{width:46px;height:46px;border-radius:12px;object-fit:cover;flex:none}
+  .row .meta{flex:1;min-width:0}
+  .row .n{font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row .a{font-size:11.5px;color:var(--faint);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row .src{font-size:10px;padding:3px 8px;border-radius:999px;border:1px solid var(--glass-brd);color:var(--mint);white-space:nowrap}
+  .row .src.login{color:var(--amber)}
+
+  /* bottom capsule nav */
+  .tabbar{
+    position:absolute;left:16px;right:16px;bottom:16px;height:60px;border-radius:30px;z-index:7;
+    display:flex;align-items:center;justify-content:space-around;
+    background:rgba(20,24,32,.55);border:1px solid rgba(255,255,255,.16);
+    backdrop-filter:blur(26px) saturate(180%);
+    box-shadow:0 16px 40px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.22);
+  }
+  .tab{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10.5px;color:var(--faint)}
+  .tab.on{color:#fff}
+  .tab .ic{font-size:17px}
+
+  /* search */
+  .searchbar{display:flex;align-items:center;gap:10px;padding:11px 15px;border-radius:18px;margin-bottom:14px}
+  .searchbar input{background:none;border:none;outline:none;color:#fff;font-size:14px;width:100%}
+  .searchbar input::placeholder{color:var(--faint)}
+  .seg{display:flex;gap:8px;margin-bottom:14px;overflow:hidden}
+  .seg .s{font-size:12px;padding:7px 14px;border-radius:999px;border:1px solid var(--glass-brd);color:var(--muted);white-space:nowrap}
+  .seg .s.on{background:rgba(255,255,255,.9);color:#111;font-weight:700;border-color:transparent}
+  .hint{margin-top:16px;font-size:11.5px;color:var(--faint);text-align:center;line-height:1.7}
+  .badge-line{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--mint);padding:8px 12px;border-radius:14px;margin-bottom:10px}
+
+  /* now playing */
+  .np{display:flex;flex-direction:column;align-items:center;padding-top:6px}
+  .np .artwrap{position:relative;width:212px;height:212px;margin:6px 0 22px}
+  .np .artwrap img{width:212px;height:212px;border-radius:24px;object-fit:cover;box-shadow:0 24px 60px rgba(0,0,0,.6)}
+  .np .disc{position:absolute;inset:0;border-radius:50%;display:grid;place-items:center;pointer-events:none}
+  .np .disc::after{content:"";width:44px;height:44px;border-radius:50%;background:rgba(10,10,12,.9);box-shadow:0 0 0 6px rgba(255,255,255,.06)}
+  .np .ti{font-size:19px;font-weight:800;text-align:center}
+  .np .ar{font-size:13px;color:var(--muted);margin-top:5px}
+  .prog{width:100%;margin:20px 0 6px}
+  .bar{height:4px;border-radius:3px;background:rgba(255,255,255,.16);position:relative}
+  .bar i{position:absolute;left:0;top:0;bottom:0;width:42%;border-radius:3px;background:#fff}
+  .bar i::after{content:"";position:absolute;right:-6px;top:-3px;width:10px;height:10px;border-radius:50%;background:#fff}
+  .times{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);margin-top:8px}
+  .controls{display:flex;align-items:center;justify-content:center;gap:26px;margin-top:16px;width:100%}
+  .ctl{font-size:22px;color:#fff;opacity:.9}
+  .ctl.small{font-size:17px;opacity:.7}
+  .play-big{width:62px;height:62px;border-radius:50%;background:#fff;color:#111;display:grid;place-items:center;font-size:24px;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+  .np-actions{display:flex;justify-content:space-around;width:100%;margin-top:20px}
+
+  /* lyrics */
+  .lyr{padding:34px 6px 0;text-align:center}
+  .lyr .l{font-size:16px;color:rgba(255,255,255,.28);line-height:2.15;font-weight:700;transition:.3s}
+  .lyr .l.cur{font-size:22px;color:#fff}
+  .lyr .l.cur .w{color:var(--amber)}
+  .mini-art{width:34px;height:34px;border-radius:10px;object-fit:cover;vertical-align:middle;margin-left:10px}
+
+  /* library */
+  .lib-tabs{display:flex;gap:18px;margin:6px 2px 14px;font-size:13px}
+  .lib-tabs .t{color:var(--faint);padding-bottom:6px}
+  .lib-tabs .t.on{color:#fff;font-weight:800;border-bottom:2px solid var(--amber)}
+
+  /* sources */
+  .src-card{display:flex;align-items:center;gap:12px;padding:13px 14px;border-radius:18px;margin-bottom:10px}
+  .src-logo{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:800;font-size:15px;color:#0b0e14}
+  .s-kg{background:linear-gradient(135deg,#7fb2ff,#7fe3c0)}
+  .s-ne{background:linear-gradient(135deg,#ff8a8a,#f6c177)}
+  .s-qq{background:linear-gradient(135deg,#7fe3c0,#7fb2ff)}
+  .s-qs{background:linear-gradient(135deg,#c79bff,#ff8a8a)}
+  .src-card .info{flex:1;min-width:0}
+  .src-card .nm{font-size:13.5px;font-weight:700}
+  .src-card .st{font-size:11px;color:var(--faint);margin-top:3px}
+  .pill{font-size:10.5px;padding:4px 10px;border-radius:999px;border:1px solid var(--glass-brd)}
+  .pill.ok{color:var(--mint)}
+  .pill.warn{color:var(--amber)}
+  .switch{width:42px;height:25px;border-radius:999px;background:rgba(255,255,255,.18);position:relative;flex:none}
+  .switch.on{background:var(--mint)}
+  .switch i{position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;background:#fff;transition:.2s}
+  .switch.on i{left:20px}
+  .src-block{padding:14px;border-radius:18px;margin-bottom:10px}
+  .src-block .h{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:800;margin-bottom:8px}
+  .src-block .d{font-size:11.5px;color:var(--faint);line-height:1.75}
+  .btn{margin-top:10px;text-align:center;font-size:12.5px;font-weight:700;padding:10px;border-radius:14px;background:rgba(255,255,255,.9);color:#111}
+
+  /* settings */
+  .set-item{display:flex;align-items:center;justify-content:space-between;padding:13px 14px;border-radius:16px;margin-bottom:9px}
+  .set-item .l{font-size:13.5px;font-weight:600}
+  .set-item .r{font-size:12px;color:var(--faint)}
+  .q-row{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:14px;margin-bottom:8px}
+  .q-row .q{flex:1;font-size:13px;font-weight:600}
+  .q-row.off{opacity:.34}
+  .q-row .qtag{font-size:10.5px;padding:3px 9px;border-radius:999px;border:1px solid var(--glass-brd);color:var(--muted)}
+  .q-row.off .qtag{color:var(--faint)}
+  .on-badge{font-size:10.5px;color:var(--mint)}
+
+  .flow{max-width:1500px;margin:56px auto 0;padding:26px 28px;border-radius:24px}
+  .flow h2{font-size:17px;font-weight:800;margin-bottom:6px}
+  .flow p{font-size:12.5px;color:var(--muted);margin-bottom:20px;line-height:1.7}
+  .fsteps{display:flex;flex-wrap:wrap;gap:14px;align-items:stretch}
+  .fstep{flex:1;min-width:168px;padding:16px 16px 18px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid var(--glass-brd)}
+  .fstep .n{font-size:11px;font-weight:800;color:var(--amber);letter-spacing:1px}
+  .fstep .h{font-size:13.5px;font-weight:800;margin:8px 0 6px}
+  .fstep .d{font-size:11.5px;color:var(--faint);line-height:1.7}
+  .arrow{align-self:center;color:var(--faint);font-size:18px}
+  @media(max-width:720px){ .fsteps{flex-direction:column} .arrow{display:none} }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>听屿 Android v2 · <span>液态玻璃</span> 原型</h1>
+  <p>复用 puretone（听屿 · MELUNE）整套方案：Vue 3 前端 + Capacitor WebView + Kotlin/Media3 原生音频 + melune-ext/v1 音源插件。本原型用于确认视觉、交互与信息结构，非最终像素稿。</p>
+  <div class="tokens">
+    <div class="token"><span class="swatch" style="background:#0b1018"></span>深色玻璃底 #0B1018</div>
+    <div class="token"><span class="swatch" style="background:#f6c177"></span>强调 Amber #F6C177</div>
+    <div class="token"><span class="swatch" style="background:#7fe3c0"></span>状态 Mint #7FE3C0</div>
+    <div class="token"><span class="swatch" style="background:#7fb2ff"></span>辅助 Sky #7FB2FF</div>
+    <div class="token"><span class="swatch" style="background:#c79bff"></span>辅助 Violet #C79BFF</div>
+    <div class="token">backdrop-filter: blur(22px) saturate(170%)</div>
+    <div class="token">圆角 22–36px · 玻璃描边 1px</div>
+  </div>
+</div>
+
+<div class="board">
+
+  <!-- 1. 发现 -->
+  <div class="slot">
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="screen">
+        <div class="wall w1"></div>
+        <div class="status"><span>9:41</span><span>5G &nbsp; 100%</span></div>
+        <div class="content">
+          <div class="scroll">
+            <div class="app-head">
+              <div class="brand">听<i>屿</i></div>
+              <div style="display:flex;gap:10px;align-items:center">
+                <div class="icon-btn glass">🔍</div>
+                <div class="avatar"></div>
+              </div>
+            </div>
+
+            <div class="hero glass" style="padding:0;border:none">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=abstract%20liquid%20glass%20album%20cover%20art%2C%20deep%20ocean%20blue%20and%20amber%20gold%2C%20cinematic%20minimal&image_size=square" alt="今日浪潮封面" />
+              <div class="ov"></div>
+              <div class="txt">
+                <div class="tag">编 辑 精 选</div>
+                <div class="t1">今日浪潮 · 华语新声</div>
+                <div class="t2">32 首可播 · 每天更新</div>
+              </div>
+              <div class="play">▶</div>
+            </div>
+
+            <div class="sec-title"><b>热门榜单</b><span>全部 ›</span></div>
+            <div class="chips">
+              <div class="card-art">
+                <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=dreamy%20sunset%20album%20cover%2C%20warm%20amber%20gradient%2C%20soft%20bokeh%2C%20minimal%20music%20art&image_size=square" alt="封面" />
+                <div class="n">落日飞车</div><div class="a">氛围电子</div>
+              </div>
+              <div class="card-art">
+                <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=neon%20city%20night%20album%20cover%2C%20glass%20reflections%2C%20blue%20purple%20tones%2C%20minimal&image_size=square" alt="封面" />
+                <div class="n">夜行者</div><div class="a">合成器流行</div>
+              </div>
+              <div class="card-art">
+                <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=forest%20mist%20album%20cover%20art%2C%20emerald%20green%2C%20serene%20atmosphere%2C%20minimal&image_size=square" alt="封面" />
+                <div class="n">雾中山</div><div class="a">民谣</div>
+              </div>
+            </div>
+
+            <div class="sec-title"><b>为你推荐</b><span>换一批 ⟳</span></div>
+            <div class="row glass">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=moody%20portrait%20singer%20silhouette%20album%20cover%2C%20cinematic%20warm%20light&image_size=square" alt="封面" />
+              <div class="meta"><div class="n">晚风告白</div><div class="a">林岑</div></div>
+              <div class="src">自动 · 酷狗</div>
+            </div>
+            <div class="row glass">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=vintage%20vinyl%20record%20macro%2C%20warm%20light%2C%20album%20cover%20art&image_size=square" alt="封面" />
+              <div class="meta"><div class="n">Midnight Drive</div><div class="a">Kaleido</div></div>
+              <div class="src">自动 · 网易云</div>
+            </div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tab on"><span class="ic">◎</span>发现</div>
+          <div class="tab"><span class="ic">♫</span>音乐库</div>
+          <div class="tab"><span class="ic">☰</span>我的</div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">发现（首页）<small>海报墙 + 榜单 + 推荐；点歌即播，结果不暴露平台标签，仅显示“自动选源”。</small></div>
+  </div>
+
+  <!-- 2. 搜索 -->
+  <div class="slot">
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="screen">
+        <div class="wall w3"></div>
+        <div class="status"><span>9:41</span><span>5G &nbsp; 100%</span></div>
+        <div class="content">
+          <div class="scroll">
+            <div class="app-head">
+              <div class="brand" style="font-size:16px">← 搜索</div>
+              <div class="icon-btn glass">⌫</div>
+            </div>
+            <div class="searchbar glass">
+              <span style="color:var(--faint)">🔍</span>
+              <input value="晚风" placeholder="搜索歌曲、歌手、歌单" />
+            </div>
+            <div class="seg">
+              <div class="s on">全部</div><div class="s">酷狗</div><div class="s">网易云</div><div class="s">QQ</div><div class="s">汽水</div>
+            </div>
+
+            <div class="badge-line glass">⚡ 已聚合 4 源 · 已将同曲合并为 1 条，自动选择免登录可播源</div>
+
+            <div class="row glass">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=moody%20portrait%20singer%20silhouette%20album%20cover%2C%20cinematic%20warm%20light&image_size=square" alt="封面" />
+              <div class="meta"><div class="n">晚风告白</div><div class="a">林岑 · 04:12</div></div>
+              <div class="src">免登录 · 酷狗</div>
+            </div>
+            <div class="row glass">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=dreamy%20sunset%20album%20cover%2C%20warm%20amber%20gradient%2C%20soft%20bokeh&image_size=square" alt="封面" />
+              <div class="meta"><div class="n">晚风（Live）</div><div class="a">苏野 · 05:03</div></div>
+              <div class="src">免登录 · 网易云</div>
+            </div>
+            <div class="row glass">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=neon%20city%20night%20album%20cover%2C%20glass%20reflections%2C%20blue%20purple&image_size=square" alt="封面" />
+              <div class="meta"><div class="n">晚风絮语</div><div class="a">黎见 · 03:47</div></div>
+              <div class="src login">匿名兜底 · QQ</div>
+            </div>
+            <div class="hint">验活中：正在对候选项发起 Range 请求，确认可播后才会展示播放键。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">聚合搜索（无感核心）<small>一次查询并发 4 源 → 同曲合并为 1 条 → 标注“免登录/匿名兜底” → Range 验活。用户无需关心来源。</small></div>
+  </div>
+
+  <!-- 3. 播放页 -->
+  <div class="slot">
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="screen">
+        <div class="wall w2 blur-art" style="--art:none"></div>
+        <div class="status"><span>9:41</span><span>5G &nbsp; 100%</span></div>
+        <div class="content">
+          <div class="np">
+            <div style="width:100%;display:flex;justify-content:space-between;align-items:center;margin:4px 0 2px">
+              <div class="icon-btn glass">⌄</div>
+              <div style="font-size:11px;color:var(--faint)">正在播放</div>
+              <div class="icon-btn glass">⋯</div>
+            </div>
+            <div class="artwrap">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=moody%20portrait%20singer%20silhouette%20album%20cover%2C%20cinematic%20warm%20light&image_size=square" alt="封面" />
+            </div>
+            <div class="ti">晚风告白</div>
+            <div class="ar">林岑 · 无损 FLAC</div>
+            <div class="prog">
+              <div class="bar"><i></i></div>
+              <div class="times"><span>1:47</span><span>4:12</span></div>
+            </div>
+            <div class="controls">
+              <div class="ctl small">🔀</div>
+              <div class="ctl">⏮</div>
+              <div class="play-big">▶</div>
+              <div class="ctl">⏭</div>
+              <div class="ctl small">🔁</div>
+            </div>
+            <div class="np-actions">
+              <div style="text-align:center;font-size:10.5px;color:var(--faint)"><div style="font-size:17px;color:#fff">♡</div>收藏</div>
+              <div style="text-align:center;font-size:10.5px;color:var(--faint)"><div style="font-size:17px;color:#fff">词</div>歌词</div>
+              <div style="text-align:center;font-size:10.5px;color:var(--faint)"><div style="font-size:17px;color:#fff">⬇</div>下载</div>
+              <div style="text-align:center;font-size:10.5px;color:var(--faint)"><div style="font-size:17px;color:#fff">≡</div>队列</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">播放页（沉浸舞台）<small>专辑取色驱动背景；左右滑切歌、下滑收起；“词”进入逐字歌词。顶部可切换黑胶 / 封面流 / 影院 3 档。</small></div>
+  </div>
+
+  <!-- 4. 逐字歌词 -->
+  <div class="slot">
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="screen">
+        <div class="wall w4 blur-art"></div>
+        <div class="status"><span>9:41</span><span>5G &nbsp; 100%</span></div>
+        <div class="content">
+          <div class="np" style="height:100%">
+            <div style="width:100%;display:flex;justify-content:space-between;align-items:center">
+              <div class="icon-btn glass">⌄</div>
+              <div style="font-size:11px;color:var(--faint)">逐字歌词 · 双语</div>
+              <div class="icon-btn glass">A</div>
+            </div>
+            <div class="lyr" style="flex:1">
+              <div class="l">窗外的风 轻轻吹过</div>
+              <div class="l cur"><span class="w">我</span>把<span class="w">心</span><span class="w">事</span> 写在<span class="w">信</span>里<img class="mini-art" src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=moody%20portrait%20singer%20silhouette%20album%20cover%2C%20cinematic%20warm%20light&image_size=square" alt="封面" /></div>
+              <div class="l">I wrote my thoughts into a letter</div>
+              <div class="l">却不知寄往哪里</div>
+              <div class="l">晚风啊 别把它吹散</div>
+            </div>
+            <div style="width:100%;padding:0 4px 10px">
+              <div class="bar"><i style="width:36%"></i></div>
+              <div class="times"><span>1:31</span><span>4:12</span></div>
+              <div class="controls" style="margin-top:10px">
+                <div class="ctl small">⏮</div>
+                <div class="play-big" style="width:52px;height:52px;font-size:20px">▶</div>
+                <div class="ctl small">⏭</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">逐字歌词（KRC）<small>逐字高亮 + 双语/罗马音；点句跳转；右上角可切换字号/纯文本。歌词来源：内嵌 / LRCLIB / 插件净化水印。</small></div>
+  </div>
+
+  <!-- 5. 音乐库 -->
+  <div class="slot">
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="screen">
+        <div class="wall w1"></div>
+        <div class="status"><span>9:41</span><span>5G &nbsp; 100%</span></div>
+        <div class="content">
+          <div class="scroll">
+            <div class="app-head">
+              <div class="brand">音乐库</div>
+              <div class="icon-btn glass">⚙</div>
+            </div>
+            <div class="lib-tabs">
+              <div class="t on">本地</div><div class="t">收藏</div><div class="t">歌单</div><div class="t">最近</div>
+            </div>
+            <div class="row glass">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=vintage%20vinyl%20record%20macro%2C%20warm%20light%2C%20album%20cover%20art&image_size=square" alt="封面" />
+              <div class="meta"><div class="n">Midnight Drive</div><div class="a">Kaleido · FLAC · 08:21</div></div>
+              <div class="src">本地</div>
+            </div>
+            <div class="row glass">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=forest%20mist%20album%20cover%20art%2C%20emerald%20green%2C%20serene&image_size=square" alt="封面" />
+              <div class="meta"><div class="n">雾中山</div><div class="a">南鸽 · MP3 · 04:55</div></div>
+              <div class="src">本地</div>
+            </div>
+            <div class="row glass">
+              <img src="https://coresg-normal.trae.ai/api/ide/v1/text_to_image?prompt=dreamy%20sunset%20album%20cover%2C%20warm%20amber%20gradient&image_size=square" alt="封面" />
+              <div class="meta"><div class="n">落日飞车</div><div class="a">Rice · M4A · 03:30</div></div>
+              <div class="src">本地</div>
+            </div>
+            <div class="hint">MediaStore + SAF 无损扫描，自动过滤通话/语音录音。</div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tab"><span class="ic">◎</span>发现</div>
+          <div class="tab on"><span class="ic">♫</span>音乐库</div>
+          <div class="tab"><span class="ic">☰</span>我的</div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">音乐库<small>本地/收藏/歌单/最近；虚拟滚动支撑 2000+ 首；本地曲目离线可播。</small></div>
+  </div>
+
+  <!-- 6. 音源管理 -->
+  <div class="slot">
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="screen">
+        <div class="wall w3"></div>
+        <div class="status"><span>9:41</span><span>5G &nbsp; 100%</span></div>
+        <div class="content">
+          <div class="scroll">
+            <div class="app-head">
+              <div class="brand" style="font-size:17px">← 音源管理</div>
+              <div class="icon-btn glass">＋</div>
+            </div>
+
+            <div class="src-card glass">
+              <div class="src-logo s-kg">酷</div>
+              <div class="info"><div class="nm">酷狗概念版</div><div class="st">原生内置 · 免登录 · 主力源</div></div>
+              <div class="pill ok">已启用</div>
+            </div>
+            <div class="src-card glass">
+              <div class="src-logo s-ne">网</div>
+              <div class="info"><div class="nm">网易云音乐</div><div class="st">免登录搜歌/榜单 · 可换源</div></div>
+              <div class="switch on"><i></i></div>
+            </div>
+            <div class="src-card glass">
+              <div class="src-logo s-qq">Q</div>
+              <div class="info"><div class="nm">QQ 音乐</div><div class="st">匿名兜底 · 高码率需登录</div></div>
+              <div class="switch on"><i></i></div>
+            </div>
+            <div class="src-card glass">
+              <div class="src-logo s-qs">汽</div>
+              <div class="info"><div class="nm">汽水音乐</div><div class="st">短链直解 · 歌单需扫码</div></div>
+              <div class="switch on"><i></i></div>
+            </div>
+
+            <div class="src-block glass">
+              <div class="h"><span>音源解灰 2.0</span><span class="pill ok">运行中</span></div>
+              <div class="d">多音源并行评分 · Range 验活 · 智能换源与单曲锁定。当前源播放失败时自动切换下一可用源，用户无感。</div>
+            </div>
+
+            <div class="src-block glass">
+              <div class="h"><span>优先级</span><span style="font-size:11px;color:var(--faint)">拖动排序</span></div>
+              <div class="d">1. 酷狗 &nbsp; 2. 网易云 &nbsp; 3. QQ &nbsp; 4. 汽水<br/>同一首歌按“免登录 → 高码率 → 低延迟”自动选源。</div>
+            </div>
+            <div class="btn glass">一键检测全部音源可用性</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">音源管理<small>四源全开，各自标注免登录能力；「音源解灰 2.0」负责自动换源；无需登录即可正常使用。</small></div>
+  </div>
+
+  <!-- 7. 设置 / 音质 -->
+  <div class="slot">
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="screen">
+        <div class="wall w1"></div>
+        <div class="status"><span>9:41</span><span>5G &nbsp; 100%</span></div>
+        <div class="content">
+          <div class="scroll">
+            <div class="app-head">
+              <div class="brand" style="font-size:17px">← 设置</div>
+              <div class="icon-btn glass"></div>
+            </div>
+
+            <div class="sec-title"><b>音质</b><span>实际解码规格</span></div>
+            <div class="q-row glass"><div class="q">标准 128K</div><div class="on-badge">当前</div></div>
+            <div class="q-row glass"><div class="q">高清 320K</div><div class="qtag">可用</div></div>
+            <div class="q-row glass"><div class="q">无损 FLAC</div><div class="qtag">可用</div></div>
+            <div class="q-row glass off"><div class="q">Hi-Res 24bit</div><div class="qtag">设备不支持 · 置灰</div></div>
+            <div class="q-row glass off"><div class="q">DSD</div><div class="qtag">设备不支持 · 置灰</div></div>
+
+            <div class="sec-title" style="margin-top:16px"><b>播放与音效</b><span></span></div>
+            <div class="set-item glass"><div class="l">均衡器 EQ</div><div class="r">32-bit 10 段 ›</div></div>
+            <div class="set-item glass"><div class="l">空间音效</div><div class="r">耳机卷积 ›</div></div>
+            <div class="set-item glass"><div class="l">曲间过渡</div><div class="r">无缝 ›</div></div>
+            <div class="set-item glass"><div class="l">蓝牙自动切换</div><div class="r">A2DP 已开</div></div>
+            <div class="set-item glass"><div class="l">睡眠定时</div><div class="r">关 ›</div></div>
+            <div class="set-item glass"><div class="l">清空缓存</div><div class="r">128 MB ›</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cap">设置 / 音质<small>按设备实播上限自动置灰不可用档位（诚实音质）；折叠区零闪烁；音效/EQ/缓存集中管理。</small></div>
+  </div>
+
+</div>
+
+<!-- 换源流程 -->
+<div class="flow glass">
+  <h2>“无感获取”是怎么实现的</h2>
+  <p>用户只搜一次、只点一次；系统在后台完成多源聚合、验活与换源。登录只作为“可选增强”，不阻断使用。</p>
+  <div class="fsteps">
+    <div class="fstep"><div class="n">STEP 1</div><div class="h">聚合搜索</div><div class="d">并发查询 酷狗 / 网易云 / QQ / 汽水，400ms 防抖。</div></div>
+    <div class="arrow">→</div>
+    <div class="fstep"><div class="n">STEP 2</div><div class="h">同曲合并</div><div class="d">同名 + 同艺人 + 时长近似 视为同曲，归一为 1 条结果。</div></div>
+    <div class="arrow">→</div>
+    <div class="fstep"><div class="n">STEP 3</div><div class="h">Range 验活</div><div class="d">对候选链接发 Range 请求，HTTP 206 + 首字节 即判定可播。</div></div>
+    <div class="arrow">→</div>
+    <div class="fstep"><div class="n">STEP 4</div><div class="h">评分排序</div><div class="d">免登录 &gt; 高码率 &gt; 低延迟；选出最优可播源。</div></div>
+    <div class="arrow">→</div>
+    <div class="fstep"><div class="n">STEP 5</div><div class="h">自动换源</div><div class="d">播放失败立即降级到下一候选源；四源皆不可播才提示。</div></div>
+  </div>
+  <p style="margin-top:20px;margin-bottom:0">
+    <b>能做到：</b>搜一次、点一次，系统自动挑一个当下能免登录播放的源，失败自动换源。<br/>
+    <b>做不到：</b>四源全部内容都无需登录即可播放——付费/独家曲目客观上需要平台账号权益；此时在设置页提供<b>非强制</b>的一次性登录作为可选增强。
+  </p>
+</div>
+
+<script>
+  // 轻微交互：点击底部 tab 高亮切换（仅演示）
+  document.querySelectorAll('.tabbar').forEach(bar=>{
+    bar.querySelectorAll('.tab').forEach(t=>{
+      t.addEventListener('click',()=>{
+        bar.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));
+        t.classList.add('on');
+      });
+    });
+  });
+  // 点击音源开关切换
+  document.querySelectorAll('.switch').forEach(s=>{
+    s.addEventListener('click',()=>s.classList.toggle('on'));
+  });
+  // 点击音质档位（仅视觉反馈）
+  document.querySelectorAll('.q-row').forEach(q=>{
+    q.addEventListener('click',()=>{
+      if(q.classList.contains('off'))return;
+      q.parentElement.querySelectorAll('.q-row .on-badge').forEach(b=>b.remove());
+      q.querySelectorAll('.qtag,.on-badge').forEach(x=>x.remove());
+      const a=document.createElement('div');a.className='on-badge';a.textContent='当前';q.appendChild(a);
+    });
+  });
+</script>
+</body>
+</html>

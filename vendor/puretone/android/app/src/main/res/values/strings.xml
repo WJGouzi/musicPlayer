@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">听屿</string>
+    <string name="tile_pause">Pause</string>
+    <string name="tile_resume">Resume</string>
+    <string name="tile_idle">No track</string>
+    <string name="title_activity_main">听屿</string>
+    <string name="package_name">com.wj.tingyu</string>
+    <string name="custom_url_scheme">com.wj.tingyu</string>
+    <string name="widget_description">听屿 4×2 Music Player Widget</string>
+    <string name="widget_idle_subtitle">Tap to start listening</string>
+    <string name="widget_playing_badge">PLAYING</string>
+    <string name="widget_paused_badge">PAUSED</string>
+</resources>

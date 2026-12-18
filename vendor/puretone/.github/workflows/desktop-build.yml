@@ -1,0 +1,225 @@
+name: Desktop Windows Build
+
+on:
+  push:
+    tags: ['desktop-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional tag name for dry-run packaging (e.g. desktop-v2.7.4-beta.1)'
+        required: false
+        default: ''
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Preserve LF line endings on Windows runner
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository with KuGouMusicApi submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cargo Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend Typecheck & Unit Tests
+        run: |
+          pnpm typecheck
+          pnpm test
+
+      - name: Rust Native Audio & Storage Unit Tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build MELUNE Desktop Release & Windows x64 NSIS Installer
+        shell: pwsh
+        run: |
+          npx --yes @tauri-apps/cli@2 build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Assemble Windows Release Deliverables (Setup EXE + Portable ZIP + SHA256 + Manifest)
+        id: package_release
+        shell: pwsh
+        run: |
+          $rawTag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}") { "${{ inputs.tag }}" } else { "desktop-v2.7.4-dev" }
+          $ver = $rawTag -replace '^desktop-v?', '' -replace '^v', ''
+          $isPre = if ($ver -match '-') { "true" } else { "false" }
+          $channel = if ($isPre -eq "true") { "beta" } else { "stable" }
+          $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
+
+          $outDir = Join-Path $PWD "dist-desktop-release"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $releaseDir = Join-Path $PWD "src-tauri\target\release"
+          $binExe = Join-Path $releaseDir "melune-desktop.exe"
+          if (-not (Test-Path $binExe)) { throw "Release binary not found: $binExe" }
+
+          # Assemble Portable ZIP
+          $portableStage = Join-Path $outDir "MELUNE-v$ver-Windows-x64-Portable"
+          New-Item -ItemType Directory -Force -Path $portableStage | Out-Null
+          Copy-Item $binExe (Join-Path $portableStage "MELUNE.exe") -Force
+          $wv2 = Join-Path $PWD "src-tauri\resources\WebView2Loader.dll"
+          if (Test-Path $wv2) {
+            Copy-Item $wv2 (Join-Path $portableStage "WebView2Loader.dll") -Force
+          }
+          @(
+            "听屿 · MELUNE Desktop v$ver (Windows x64 绿色便携版)",
+            "============================================================",
+            "1. 双击 MELUNE.exe 即可直接运行，无需安装，零后端零遥测。",
+            "2. 请保持 WebView2Loader.dll 与 MELUNE.exe 位于同一目录。",
+            "3. PC 端更新通道独立订阅 desktop-beta.json / desktop-latest.json，与手机 APK 物理隔离。"
+          ) | Set-Content -Path (Join-Path $portableStage "使用说明.txt") -Encoding UTF8
+
+          $portableZipName = "MELUNE-v$ver-Windows-x64-Portable.zip"
+          $portableZipPath = Join-Path $outDir $portableZipName
+          Compress-Archive -Path "$portableStage\*" -DestinationPath $portableZipPath -Force
+
+          # Copy NSIS Setup EXE
+          $nsisExe = Get-ChildItem -Path (Join-Path $releaseDir "bundle\nsis") -Filter "*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $nsisExe) { throw "NSIS setup installer not found" }
+          $setupName = "MELUNE-v$ver-x64-setup.exe"
+          $setupPath = Join-Path $outDir $setupName
+          Copy-Item $nsisExe.FullName $setupPath -Force
+
+          # Compute SHA-256 checksums
+          $setupSha = (Get-FileHash $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $setupSize = (Get-Item $setupPath).Length
+          $zipSha = (Get-FileHash $portableZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipSize = (Get-Item $portableZipPath).Length
+
+          @(
+            "$setupSha  $setupName  ($([Math]::Round($setupSize / 1MB, 2)) MB)",
+            "$zipSha  $portableZipName  ($([Math]::Round($zipSize / 1MB, 2)) MB)"
+          ) | Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Encoding UTF8
+
+          # Extract desktop release notes from CHANGELOG-DESKTOP.md
+          $notes = ""
+          if (Test-Path "CHANGELOG-DESKTOP.md") {
+            $md = Get-Content "CHANGELOG-DESKTOP.md" -Raw -Encoding UTF8
+            $escaped = [regex]::Escape($rawTag)
+            if ($md -match "(?ms)^##\s+$escaped\b.*?(?=^##\s+|\z)") {
+              $notes = ($Matches[0] -replace "^##\s+$escaped[^\r\n]*\r?\n", "").Trim()
+            }
+          }
+          if (-not $notes) {
+            $notes = "听屿 · MELUNE PC 桌面端 $rawTag 发布（Windows x64 安装版 + 绿色便携版，附带 SHA-256 完整性校验）。"
+          }
+          Set-Content -Path (Join-Path $outDir "release-notes.md") -Value $notes -Encoding UTF8
+
+          # Build isolated desktop update manifest (desktop-beta.json / desktop-latest.json)
+          $repo = "${{ github.repository }}"
+          $payload = [ordered]@{
+            version              = $ver
+            tag                  = $rawTag
+            platform             = "desktop"
+            channel              = $channel
+            prerelease           = ($isPre -eq "true")
+            title                = if ($isPre -eq "true") { "听屿 · MELUNE Desktop v$ver (Beta)" } else { "听屿 · MELUNE Desktop v$ver" }
+            publishedAt          = $pubDate
+            releaseNotes         = $notes
+            htmlUrl              = "https://github.com/$repo/releases/tag/$rawTag"
+            installerFileName    = $setupName
+            installerSizeBytes   = $setupSize
+            installerSha256      = $setupSha
+            installerDownloadUrl = "https://github.com/$repo/releases/download/$rawTag/$setupName"
+            portableFileName     = $portableZipName
+            portableSizeBytes    = $zipSize
+            portableSha256       = $zipSha
+            portableDownloadUrl  = "https://github.com/$repo/releases/download/$rawTag/$portableZipName"
+          }
+          $json = ($payload | ConvertTo-Json -Depth 5) + "`n"
+          [System.IO.File]::WriteAllText((Join-Path $outDir "desktop-beta.json"), $json, [System.Text.UTF8Encoding]::new($false))
+          if ($isPre -ne "true") {
+            [System.IO.File]::WriteAllText((Join-Path $outDir "desktop-latest.json"), $json, [System.Text.UTF8Encoding]::new($false))
+          }
+
+          "tag=$rawTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$isPre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "channel=$channel" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          Write-Host "=== Generated desktop-beta.json ==="
+          Get-Content (Join-Path $outDir "desktop-beta.json") -Raw
+
+      - name: Upload Desktop Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MELUNE-Desktop-Windows-x64
+          path: |
+            dist-desktop-release/MELUNE-*.exe
+            dist-desktop-release/MELUNE-*.zip
+            dist-desktop-release/SHA256SUMS.txt
+            dist-desktop-release/desktop-*.json
+          retention-days: 30
+
+      - name: Create GitHub Release on desktop-v* Tag
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "听屿 · MELUNE Desktop ${{ steps.package_release.outputs.tag }}"
+          body_path: dist-desktop-release/release-notes.md
+          prerelease: ${{ steps.package_release.outputs.prerelease == 'true' }}
+          make_latest: false
+          files: |
+            dist-desktop-release/MELUNE-*.exe
+            dist-desktop-release/MELUNE-*.zip
+            dist-desktop-release/SHA256SUMS.txt
+            dist-desktop-release/desktop-*.json
+
+      - name: Publish Isolated Desktop Manifest to updates Branch & Purge jsDelivr CDN
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        shell: bash
+        run: |
+          TAG="${{ steps.package_release.outputs.tag }}"
+          CHANNEL="${{ steps.package_release.outputs.channel }}"
+          TMP_DIR=$(mktemp -d)
+          REMOTE_URL="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          if git clone --depth 1 --branch updates "$REMOTE_URL" "$TMP_DIR" 2>/dev/null; then
+            echo "Cloned existing updates branch cleanly (preserving Android latest.json & beta.json)."
+          else
+            mkdir -p "$TMP_DIR"
+            git -C "$TMP_DIR" init -b updates
+            git -C "$TMP_DIR" remote add origin "$REMOTE_URL"
+          fi
+          cp dist-desktop-release/desktop-beta.json "$TMP_DIR/desktop-beta.json"
+          if [ -f dist-desktop-release/desktop-latest.json ]; then
+            cp dist-desktop-release/desktop-latest.json "$TMP_DIR/desktop-latest.json"
+          fi
+          cd "$TMP_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add desktop-beta.json
+          if [ -f desktop-latest.json ]; then
+            git add desktop-latest.json
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(updates): publish desktop ${CHANNEL} manifest for ${TAG}"
+            git push origin HEAD:updates
+          fi
+          curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@updates/desktop-beta.json" || true
+          if [ -f desktop-latest.json ]; then
+            curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@updates/desktop-latest.json" || true
+          fi

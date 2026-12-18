@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">听屿</string>
+    <string name="tile_pause">暂停</string>
+    <string name="tile_resume">继续播放</string>
+    <string name="tile_idle">暂无歌曲</string>
+    <string name="title_activity_main">听屿</string>
+    <string name="widget_description">听屿 4×2 动态桌面播控卡片</string>
+    <string name="widget_idle_subtitle">轻触开启音乐记忆</string>
+    <string name="widget_playing_badge">正在播放</string>
+    <string name="widget_paused_badge">已暂停</string>
+</resources>
