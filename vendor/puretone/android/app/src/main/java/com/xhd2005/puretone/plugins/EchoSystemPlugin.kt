@@ -382,7 +382,9 @@ class EchoSystemPlugin : Plugin() {
         val value = call.getString("value") ?: ""
         try {
             val stored = if (isSensitiveKvKey(key) && value.isNotEmpty()) {
-                SensitiveKvCipher.encrypt(value)
+                val encrypted = SensitiveKvCipher.encrypt(value)
+                check(encrypted.startsWith(SensitiveKvCipher.ENC_PREFIX)) { "Unable to encrypt account data" }
+                encrypted
             } else {
                 value
             }
@@ -422,7 +424,7 @@ class EchoSystemPlugin : Plugin() {
     }
 
     /**
-     * 将全部 KV 数据导出到公共下载目录（Download/听屿/tingyu_backup.json），
+     * 将非账号 KV 数据导出到公共下载目录（Download/听屿/tingyu_backup.json），
      * 用于 app 卸载后重装时无感恢复喜欢的音乐、历史播放、播放模式、偏好设置等。
      * 该文件位于共享存储，不随 app 卸载而删除。
      */
@@ -432,7 +434,7 @@ class EchoSystemPlugin : Plugin() {
             val all = JSObject()
             dbHelper.readableDatabase.rawQuery("SELECT k, v FROM kv_store", null).use { c ->
                 while (c.moveToNext()) {
-                    all.put(c.getString(0), c.getString(1))
+                    if (!isSensitiveKvKey(c.getString(0))) all.put(c.getString(0), c.getString(1))
                 }
             }
             val json = all.toString()
@@ -500,7 +502,7 @@ class EchoSystemPlugin : Plugin() {
             val keys = obj.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
-                if (k.isNullOrEmpty()) continue
+                if (k.isNullOrEmpty() || isSensitiveKvKey(k)) continue
                 // 仅恢复本地尚不存在的 key，避免覆盖用户的新数据
                 var exists = false
                 try {
@@ -4222,7 +4224,8 @@ class EchoSystemPlugin : Plugin() {
 
         fun isSensitiveKvKey(key: String): Boolean {
             val clean = key.trim()
-            return clean == "accounts.v1" || clean.startsWith("accounts.")
+            return clean == "accounts.v1" || clean.startsWith("accounts.") ||
+                clean == "ext.data.melune-netease-cloud:ncm.auth.v1"
         }
 
         fun isValidSha256Hex(sha: String?): Boolean {

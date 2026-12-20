@@ -1,3 +1,6 @@
+import { pluginRuntime } from '@/services/plugins/pluginRuntime';
+import type { FmProfile } from '@/services/playback/fmProfile';
+import { NETEASE_ID, neteaseAccount } from '@/services/playback/neteaseUsage';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { echoPlayer } from '@/native/echoPlayer';
@@ -5,6 +8,7 @@ import { echoSystem } from '@/native/echoSystem';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import * as resolver from '@/services/playback/urlResolver';
 import { usePlayerStore } from '@/stores/player';
+import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
 import type { Song } from '@/types/music';
 
@@ -27,6 +31,9 @@ describe('Personal FM startup and queue ownership', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
     setActivePinia(createPinia());
     vi.spyOn(echoSystem, 'haptic').mockImplementation(() => {});
+    vi.spyOn(echoPlayer, 'onTimeUpdate').mockResolvedValue(() => {});
+    vi.spyOn(echoPlayer, 'onStateChange').mockResolvedValue(() => {});
+    vi.spyOn(echoPlayer, 'onTrackAutoAdvanced').mockResolvedValue(() => {});
     vi.spyOn(echoPlayer, 'load').mockResolvedValue(undefined);
     vi.spyOn(echoPlayer, 'pause').mockResolvedValue(undefined);
     vi.spyOn(kugouApi, 'getPersonalFm').mockImplementation(never);
@@ -37,10 +44,63 @@ describe('Personal FM startup and queue ownership', () => {
   });
 
   afterEach(() => {
+    neteaseAccount.value = null;
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('counts one play at 3000 active milliseconds, ignoring skips, seek position and duplicate events', async () => {
+    const player = usePlayerStore(), stats = useStatsStore();
+    const tick = vi.mocked(echoPlayer.onTimeUpdate).mock.calls[0][0];
+    const advance = vi.mocked(echoPlayer.onTrackAutoAdvanced).mock.calls[0][0];
+    await player.playQueue([song('first'), song('second'), song('last')], 0, 'fm');
+    const seq = vi.mocked(echoPlayer.load).mock.lastCall![0].trackSeq;
+    const sample = (trackSeq: number, playedMs: number) => tick({ trackSeq, playedMs,
+      sampledAt: Date.now(), currentTimeMs: 123000, durationMs: 180000, isPlaying: true });
+    sample(seq, 2999);
+    expect(stats.todayPlays).toBe(0);
+    advance({ queueIndex: 1, trackSeq: seq + 1 });
+    sample(seq, 4000);
+    sample(seq + 1, 1);
+    expect(stats.todayPlays).toBe(0);
+    sample(seq + 1, 3000);
+    expect(stats.todayPlays).toBe(1);
+    sample(seq + 1, 3500);
+    advance({ queueIndex: 1, trackSeq: seq + 2, isRecovery: true });
+    sample(seq + 2, 4500);
+    expect(stats.totalPlays).toBe(1);
+    advance({ queueIndex: 2, trackSeq: seq + 3 });
+    sample(seq + 3, 3000);
+    expect(stats.todayPlays).toBe(2);
+  });
+
+  it('accumulates active intervals on non-native players without paused, stalled or buffering gaps', async () => {
+    const player = usePlayerStore(), stats = useStatsStore();
+    await player.playQueue([song('a')], 0, 'sequence');
+    const trackSeq = vi.mocked(echoPlayer.load).mock.lastCall![0].trackSeq;
+    const state = (isPlaying: boolean, isBuffering = false) =>
+      vi.mocked(echoPlayer.onStateChange).mock.calls[0][0]({ trackSeq, isPlaying, isBuffering, ended: false });
+    const tick = (ms: number, currentTimeMs: number) => vi.mocked(echoPlayer.onTimeUpdate).mock.calls[0][0]({
+      trackSeq, currentTimeMs, sampledAt: Date.now() + ms, durationMs: 180000, isPlaying: true });
+    state(true);
+    tick(0, 0);
+    tick(1000, 1000);
+    state(false);
+    state(true);
+    tick(4000, 1000);
+    tick(5000, 2000);
+    state(true, true);
+    tick(6000, 2000);
+    state(true);
+    tick(7000, 2000);
+    tick(8000, 2000);
+    tick(8999, 2999);
+    expect(stats.todayPlays).toBe(0);
+    tick(9000, 3000);
+    tick(10000, 4000);
+    expect(stats.todayPlays).toBe(1);
   });
 
   it('opens synchronously, coalesces taps and ignores a cancelled response', async () => {
@@ -63,7 +123,7 @@ describe('Personal FM startup and queue ownership', () => {
     expect(player.queue).toEqual([]);
   });
 
-  it('plays and skips while another probe and related recommendations are still pending', async () => {
+  it('plays and skips while a probe is still pending without requesting alternate versions', async () => {
     const player = usePlayerStore();
     player.guestFavoriteSongs = [{ ...song('seed'), mixSongId: 123 }];
     const tail = deferred<ReturnType<typeof stream>>();
@@ -77,7 +137,7 @@ describe('Personal FM startup and queue ownership', () => {
     });
     const pending = player.openPersonalFmPlayer();
     await vi.advanceTimersByTimeAsync(0);
-    expect(kugouApi.getRelatedSongs).toHaveBeenCalled();
+    expect(kugouApi.getRelatedSongs).not.toHaveBeenCalled();
     expect(player.currentSong?.id).toBe('ready');
     expect(player.fmOpening).toBe(false);
     expect(echoPlayer.load).toHaveBeenCalledTimes(1);
@@ -142,21 +202,26 @@ describe('Personal FM startup and queue ownership', () => {
     expect(useUiStore().nowPlayingOpen).toBe(false);
   });
 
-  it('adds optional related songs behind native picks without replaying liked tracks', async () => {
+  it('takes delayed independent picks without recommending likes or asking for alternate versions', async () => {
     const player = usePlayerStore();
     const liked = { ...song('seed2'), mixSongId: 234 };
     player.guestFavoriteSongs = [liked];
-    const related = deferred<Song[]>();
-    vi.mocked(kugouApi.getRelatedSongs).mockReturnValueOnce(related.promise);
-    vi.mocked(kugouApi.getPersonalFm).mockResolvedValueOnce({
-      songs: ['main1', 'main2', 'main3', 'main4', 'main5'].map(song), markList: 'm',
+    const style = deferred<{ songs: Song[]; markList: string }>();
+    vi.mocked(kugouApi.getPersonalFm).mockImplementation(async opts => {
+      if (opts?.songPoolId === 1 && opts.action === 'login') return style.promise;
+      if (opts?.songPoolId === 0 && opts.action === 'login') {
+        return { songs: ['main1', 'main2', 'main3', 'main4', 'main5'].map(song), markList: 'm' };
+      }
+      return { songs: [], markList: '' };
     });
     await player.openPersonalFmPlayer();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(100);
     expect(player.queue).toHaveLength(5);
-    related.resolve([liked, song('main1'), song('extra')]);
+    style.resolve({ songs: [liked, song('main1'), song('extra')], markList: 'style' });
     await vi.advanceTimersByTimeAsync(0);
     expect(player.queue.map(track => track.id)).toEqual(['main1', 'main2', 'main3', 'main4', 'main5', 'extra']);
+    expect(player.queue.at(-1)?.fm?.lane).toBe('style');
+    expect(kugouApi.getRelatedSongs).not.toHaveBeenCalled();
   });
 
   it('keeps the old queue and dismisses the pending sheet when no recommendation works', async () => {
@@ -168,7 +233,7 @@ describe('Personal FM startup and queue ownership', () => {
     ], markList: 'cursor' });
     vi.mocked(resolver.resolvePlayableStream).mockResolvedValue({ ...stream('trial'), sourceTag: '试听片段' });
     await player.openPersonalFmPlayer();
-    expect(kugouApi.getPersonalFm).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(kugouApi.getPersonalFm).mock.calls.map(([p]) => p?.songPoolId)).toEqual([0, 0, 1, 2, 0, 1, 2]);
     expect(kugouApi.getPersonalFm).toHaveBeenLastCalledWith(expect.objectContaining({ markList: 'cursor', action: 'play' }));
     expect(player.currentSong?.id).toBe('saved');
     expect(useUiStore().nowPlayingOpen).toBe(false);
@@ -191,6 +256,8 @@ describe('Personal FM startup and queue ownership', () => {
     expect(calls).toEqual([
       expect.objectContaining({ action: 'login', markList: '' }),
       expect.objectContaining({ action: 'play', hash: 'primed', markList: 'primer' }),
+      expect.objectContaining({ action: 'login', songPoolId: 1, markList: '' }),
+      expect.objectContaining({ action: 'login', songPoolId: 2, markList: '' }),
     ]);
     expect(player.currentSong?.id).toBe('primed');
   });
@@ -240,6 +307,34 @@ describe('Personal FM startup and queue ownership', () => {
     expect(player.currentSong?.id).toBe('pauseHere');
     expect(player.isPlaying).toBe(false);
     expect(echoPlayer.load).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('stages a late FM upgrade only while the next slot still belongs to that song (skip=%s)', async skip => {
+    const player = usePlayerStore();
+    const sync = vi.spyOn(echoPlayer, 'syncUpcomingTracks').mockResolvedValue(undefined);
+    neteaseAccount.value = { session: 'test', uid: '42', likes: [] };
+    const later = deferred<ReturnType<typeof stream>>();
+    const compare = vi.spyOn(pluginRuntime, 'resolveFallbackAudio').mockReturnValue(later.promise);
+    const next: Song = { ...song('early'), fm: { source: 'kugou', lane: 'taste' } };
+    vi.mocked(resolver.resolvePlayableStream).mockImplementation(async item => ({
+      ...stream(item.id), quality: '128',
+    }));
+    await player.playQueue([song('now'), next], 0, 'fm');
+    await vi.advanceTimersByTimeAsync(210);
+    expect(sync.mock.lastCall?.[0][0].url).toBe(stream('early').url);
+    if (skip) await player.next();
+    const calls = sync.mock.calls.length;
+    later.resolve({ ...stream('better'), sourceTag: '网易云账号源' });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(compare).toHaveBeenCalledTimes(1);
+    if (skip) {
+      expect(player.currentSong?.id).toBe('early');
+      expect(sync.mock.calls.slice(calls).flatMap(([tracks]) => tracks).map(t => t.url)).not.toContain(stream('better').url);
+    } else {
+      expect(player.currentSong?.id).toBe('now');
+      expect(sync.mock.lastCall?.[0][0]).toMatchObject({ url: stream('better').url, cacheKey: expect.stringContaining(':320:netease') });
+      expect(echoPlayer.load).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('dispatches four concurrent preparations and stages eight tracks in order, refilling after three skips', async () => {
@@ -338,6 +433,7 @@ describe('Personal FM startup and queue ownership', () => {
     ], markList: '1' });
     await player.openPersonalFmPlayer();
     await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(100);
     expect(player.queue.map(s => s.id)).toEqual(['original', 'another']);
   });
 
@@ -514,4 +610,143 @@ describe('Personal FM startup and queue ownership', () => {
     expect(player.currentSong?.id).toBe('other');
     expect(echoPlayer.load).not.toHaveBeenCalled();
   });
+  it.each([false, true])('ranks songs by a merged NetEase favorite and filters the original work (liked=%s)', async liked => {
+    const player = usePlayerStore();
+    const favorite = { ...song('ncm_101'), title: '海风来信', artist: '甲歌手', hash: '', sourcePluginId: NETEASE_ID };
+    neteaseAccount.value = { session: 'test', uid: '42', likes: liked ? [favorite] : [] };
+    vi.spyOn(pluginRuntime, 'listSearchProviders').mockReturnValue([]);
+    vi.mocked(kugouApi.getPersonalFm).mockImplementation(async opts => {
+      if (opts?.action !== 'login') return { songs: [], markList: '' };
+      const songs = opts.songPoolId === 0 ? [
+        { ...song('intro'), artist: '开场' }, { ...song('next'), artist: '第二位' },
+      ] : opts.songPoolId === 1 ? [
+        { ...song('unrelated'), artist: '乙歌手' },
+        { ...song('related'), artist: '甲歌手' },
+        { ...song('same'), artist: '甲歌手', title: '海风来信' },
+      ] : [];
+      return { songs, markList: 'ok' };
+    });
+    await player.openPersonalFmPlayer();
+    await vi.advanceTimersByTimeAsync(400);
+    const ids = player.queue.map(s => s.id);
+    expect(ids.slice(2, 4)).toEqual(liked ? ['related', 'unrelated'] : ['unrelated', 'related']);
+    expect(ids.includes('same')).toBe(!liked);
+  });
+
+  it('mixes real provider identities with all three independent pools and excludes liked alternate works', async () => {
+    const player = usePlayerStore();
+    player.guestFavoriteSongs = [{ ...song('liked'), title: '海岸' }];
+    const ids = ['melune-netease-cloud','melune-qq-music','melune-qishui-music'];
+    vi.spyOn(pluginRuntime, 'listSearchProviders').mockReturnValue(ids.map(id => ({ id, pluginId:id, label:id })));
+    vi.spyOn(pluginRuntime, 'discoverFm').mockImplementation(async id => {
+      const prefix = ['ncm_', 'qqm_', 'qishui_'][ids.indexOf(id)];
+      return { songs: Array.from({length: 16}, (_,i) => ({
+        ...song(prefix + i), artist: prefix + 'singer' + i, hash: '', title: i === 0 ? '海岸·合唱版' : prefix + i,
+      })), collection: 'chart' };
+    });
+    vi.spyOn(pluginRuntime, 'searchViaProvider').mockResolvedValue({ songs: [], total: 0 });
+    vi.mocked(kugouApi.getPersonalFm).mockImplementation(async opts => {
+      const prefix = 'kg' + opts?.songPoolId + opts?.action;
+      const songs = Array.from({length:12}, (_,i) => ({...song(prefix + i), artist: prefix + 'artist' + i}));
+      return { songs, markList: prefix };
+    });
+    await player.openPersonalFmPlayer();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(player.queue).toHaveLength(25);
+    expect(new Set(player.queue.map(t => t.fm?.source))).toEqual(new Set(['kugou','netease','qq','qishui']));
+    expect(player.queue.some(t => t.title.includes('海岸'))).toBe(false);
+    expect(player.queue.slice(0,20).filter(t => t.fm?.lane === 'taste')).toHaveLength(9);
+    expect(player.queue.slice(0,20).filter(t => t.fm?.lane === 'style')).toHaveLength(6);
+    expect(player.queue.slice(0,20).filter(t => t.fm?.lane === 'explore')).toHaveLength(5);
+    expect(kugouApi.getRelatedSongs).not.toHaveBeenCalled();
+  });
+
+  it('keeps the feed open while the only available provider is checking its stream', async () => {
+    const player = usePlayerStore();
+    const id = 'melune-netease-cloud';
+    const probe = deferred<ReturnType<typeof stream>>();
+    vi.mocked(kugouApi.getPersonalFm).mockResolvedValue({ songs: [], markList: '' });
+    vi.spyOn(pluginRuntime, 'listSearchProviders').mockReturnValue([{ id, pluginId: id, label: id }]);
+    vi.spyOn(pluginRuntime, 'discoverFm').mockResolvedValue({ songs: [{ ...song('ncm_delayed'), hash: '' }] });
+    vi.mocked(resolver.resolvePlayableStream).mockReturnValue(probe.promise);
+    const opening = player.openPersonalFmPlayer();
+    await vi.advanceTimersByTimeAsync(450);
+    expect(player.fmOpening).toBe(true);
+    probe.resolve(stream('ncm_delayed'));
+    await vi.advanceTimersByTimeAsync(0);
+    await opening;
+    expect(player.currentSong?.fm?.source).toBe('netease');
+    expect(echoPlayer.load).toHaveBeenCalledTimes(1);
+    expect(useUiStore().showToast).not.toHaveBeenCalled();
+  });
+
+  it('opens exploration even if the first taste page is entirely blocked', async () => {
+    const player = usePlayerStore();
+    player.guestFavoriteSongs = [song('blocked')];
+    vi.mocked(kugouApi.getPersonalFm).mockImplementation(async opts => ({
+      songs: opts?.songPoolId === 2 ? [song('explore')] : [song('blocked')], markList: 'm',
+    }));
+    await player.openPersonalFmPlayer();
+    expect(player.currentSong?.id).toBe('explore');
+    expect(player.currentSong?.fm?.lane).toBe('explore');
+  });
+
+  it('sends twenty successive FM skips to the player while account checks are still in flight', async () => {
+    const player = usePlayerStore();
+    neteaseAccount.value = {uid:'12',session:'active',likes:[]};
+    const stalled = deferred<null>();
+    const compare = vi.spyOn(pluginRuntime,'resolveFallbackAudio').mockImplementation(()=>stalled.promise);
+    const list: Song[] = Array.from({length:35},(_,i)=>({
+      ...song('fast'+i), artist:'artist'+i, fm:{lane:'taste',source:'kugou'},
+    }));
+    const prepared = new Map(list.map(s=>[s.id,stream(s.id)]));
+    vi.mocked(resolver.resolvePlayableStream).mockImplementation(async s=>prepared.get(s.id)!);
+    await player.playQueue(list,0,'fm');
+    const start=Date.now();
+    for (let n=1;n<=20;n++) {
+      void player.next();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.mocked(echoPlayer.load).mock.lastCall![0].url).toBe(stream('fast'+n).url);
+    }
+    expect(Date.now()).toBe(start);
+    expect(compare.mock.calls.length).toBeGreaterThan(0);
+    expect(compare.mock.calls.length).toBeLessThanOrEqual(4);
+    stalled.resolve(null);
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(player.currentSong?.id).toBe('fast20');
+    expect(echoPlayer.load).toHaveBeenCalledTimes(21);
+  });
+
+  it('reranks after three actual early skips and does not move a manual pick', async () => {
+    const player = usePlayerStore();
+    const list: Song[] = Array.from({length: 14}, (_, i) => ({
+      ...song('other' + i), hash: '', artist:'artist' + i, genre: i >= 6 ? '爵士' : '流行',
+      fm: {lane:i >= 6 ? 'style' : 'taste',source:'qq'}, queuedByUser: i === 5,
+    }));
+    await player.playQueue(list,0,'fm');
+    const save = vi.spyOn(echoSystem, 'kvSetJson');
+    for (let i = 0; i < 3; i++) {
+      const seq = vi.mocked(echoPlayer.load).mock.lastCall![0].trackSeq;
+      vi.mocked(echoPlayer.onStateChange).mock.calls[0][0]({trackSeq:seq, isBuffering:false, isPlaying:true, ended:false});
+      vi.mocked(echoPlayer.onTimeUpdate).mock.calls[0][0]({trackSeq:seq, sampledAt: Date.now(), currentTimeMs:500, durationMs:180000, isPlaying:true});
+      await player.next();
+    }
+    await vi.advanceTimersByTimeAsync(301);
+    expect(player.currentSong?.genre).toBe('爵士');
+    expect(player.queue[5].id).toBe('other5');
+    expect(player.recentPlays).toHaveLength(4);
+    const saved = save.mock.calls.find(([key]) => key === 'player.fm.profile.v1')?.[1] as FmProfile;
+    expect(saved.signals.map(s => s.points)).toEqual([-3,-3,-3]);
+    expect(saved.played).toHaveLength(3);
+  });
+
+  it('keeps explicit stations separate from the default discovery providers', async () => {
+    const station = vi.spyOn(kugouApi, 'getFmStationSongs').mockResolvedValue([song('station-song')]);
+    const discover = vi.spyOn(pluginRuntime,'discoverFm');
+    await usePlayerStore().playPersonalFm({ mode:'radio', station:{fmid:'42', fmtype:2, name:'电台'} });
+    expect(station).toHaveBeenCalled();
+    expect(kugouApi.getPersonalFm).not.toHaveBeenCalled();
+    expect(discover).not.toHaveBeenCalled();
+  });
+
 });

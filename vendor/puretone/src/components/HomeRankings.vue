@@ -3,6 +3,8 @@ import { computed, onActivated, onDeactivated, onUnmounted, ref, watch } from 'v
 import { Icon } from '@iconify/vue';
 import iconArrowRight from '@iconify/icons-tabler/arrow-right';
 import iconRefresh from '@iconify/icons-tabler/refresh';
+import { SHORT_VIDEO_ID, rankSource } from '@/stores/homeCards';
+import { loadShortVideoHot, shortVideoHotSnapshot } from '@/services/kugou/shortVideoHot';
 import { useHomeSongRows } from '@/composables/useHomeSongRows';
 import { useI18n } from '@/i18n';
 import { kugouApi, type RankChartSummary } from '@/services/kugou/kugouEngine';
@@ -37,9 +39,11 @@ async function load(id: number, reuse = false) {
   try {
     let tracks = reuse ? candidates.get(id) : undefined;
     if (!tracks) {
-      const result = await withDeadline(kugouApi.getRankSongs(id, 1, 12), 6000);
+      const result = id === SHORT_VIDEO_ID
+        ? await withDeadline(loadShortVideoHot(), 6000)
+        : await withDeadline(kugouApi.getRankSongs(id, 1, 12), 6000);
       if (!current()) return;
-      tracks = result.songs;
+      tracks = result?.songs.slice(0, 12) || [];
       candidates.set(id, tracks);
     }
     const previousLength = player.filterDislikedSongs(previews.value[id] || []).length;
@@ -70,6 +74,13 @@ watch(() => props.charts, () => {
   warmCharts();
 }, { immediate: true });
 
+watch(shortVideoHotSnapshot, () => {
+  if (props.charts.some(c => c.rankId === SHORT_VIDEO_ID) && !pending.has(SHORT_VIDEO_ID)) {
+    candidates.delete(SHORT_VIDEO_ID);
+    finished.value.delete(SHORT_VIDEO_ID);
+    void load(SHORT_VIDEO_ID);
+  }
+});
 watch(() => player.dislikedKeys, (next, previous) => {
   for (const { rankId } of props.charts) {
     if (next.size < previous.size || previews.value[rankId]?.some(song => player.isSongDisliked(song))) {
@@ -92,7 +103,7 @@ onDeactivated(() => { active = false; pending.clear(); });
 onUnmounted(() => pending.clear());
 
 function playRow(index: number, column: number) {
-  play(groups.value[column], index, 'rank:' + props.charts[column].rankId);
+  play(groups.value[column], index, rankSource(props.charts[column].rankId));
 }
 </script>
 

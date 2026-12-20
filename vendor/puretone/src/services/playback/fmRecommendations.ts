@@ -37,11 +37,14 @@ export function filterFreshFmSongs(
 // from work identity so a cover cannot remove a user's original from Favorites.
 export function fmWorkKey(title: string): string {
   const text = String(title || '').normalize('NFKC').toLowerCase().replace(/<[^>]+>/g, '').trim();
+  if (!text || /^(?:未知歌曲|unknown(?: track)?)$/i.test(text)) return '';
   const bare = text.replace(/[【([][^】)\]]*[】)\]]/gu, ' ').trim();
   // A trailing 《...》 often names a series, while a leading one names the song.
   const work = bare.match(/^(?:翻唱|改编|二创|cover)?\s*《([^》]+)》/u)?.[1] || bare;
   return work
     .replace(/^([\p{L}\p{N}]{6,})\s*(?:《|[丨|／/]|[-–—]\s*[\p{Script=Han}\p{Script=Katakana}]).*$/u, '$1')
+    .replace(/(?:[丨|/·—–-]|\s)*(?:合唱|对唱|弹唱|吉他弹唱|吉他|翻弹|治愈|粤语|国语|日语|英文|英语|清唱|重制|重录|重新编曲|全新编曲|超燃|完整版|纯享|慢摇|加长|加快|降调|升调|变速|戏腔|深情|抒情|无损|原版伴奏|电音|车载|加速|慢放|降速|伴奏|钢琴|弦乐|小提琴|萨克斯|古筝|音乐盒|现场|片段|翻奏|乐器|鼓点|男女合唱|女版|男版|抖音热播)(?:版(?:本)?|ver\.?)?$/iu, (tail, offset) =>
+      offset > 0 && (/^[丨|/·—–\s-]/u.test(tail) || /版(?:本)?$|ver\.?$/iu.test(tail)) ? '' : tail)
     .replace(/(?:剧情版|原声版|完整版|演奏版|日文版|中文版|中文填词|主题曲版|纯享版).*$/u, '')
     .replace(/^(?:(?:翻唱|翻自|二创|改编|纯音乐|钢琴版|cover(?: of)?|dj版?)\s*[-:：·\s]+)+/iu, '')
     .replace(/(?:\s*[-–—/:·|]+\s*|\s+)(?:cover\b|remix\b|live\b|dj\b|acoustic\b|sped up|slowed|feat\.?).*$/iu, '')
@@ -49,13 +52,29 @@ export function fmWorkKey(title: string): string {
     .replace(/[^\p{L}\p{N}]/gu, '');
 }
 
+// Preserve aliases supplied by the catalogue and explicit translations. Never use a
+// soundtrack/series credit or an arbitrary parenthetical remark as an alias.
+export function fmWorkKeys(song: Pick<Song, 'title' | 'originalTitle'>): string[] {
+  const keys = new Set([fmWorkKey(song.title)]);
+  if (song.originalTitle) keys.add(fmWorkKey(song.originalTitle));
+  const title = String(song.title || '').normalize('NFKC');
+  const original = title.match(/(?:原曲|改编自|翻自|翻唱自|原名|又名)\s*[:：]?\s*《([^》]+)》/u);
+  if (original) keys.add(fmWorkKey(original[1]));
+  const translation = title.match(/^(.+?)\s*[(]([^()]+)[)]$/u);
+  if (translation && /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(translation[1]) &&
+      /^\p{Script=Han}{4,}$/u.test(translation[2]) && !/版$|插曲|主题曲/u.test(translation[2])) {
+    keys.add(fmWorkKey(translation[2]));
+  }
+  keys.delete('');
+  return [...keys];
+}
+
 export function filterFmVersions(songs: Song[], blocked: Song[]): Song[] {
-  const seen = new Set(blocked.map(song => fmWorkKey(song.title)));
+  const seen = new Set(blocked.flatMap(fmWorkKeys));
   return songs.filter(song => {
-    const work = fmWorkKey(song.title);
-    if (!work) return true;
-    if (seen.has(work)) return false;
-    seen.add(work);
+    const keys = fmWorkKeys(song);
+    if (keys.some(key => seen.has(key))) return false;
+    keys.forEach(key => seen.add(key));
     return true;
   });
 }

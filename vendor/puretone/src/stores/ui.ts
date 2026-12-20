@@ -158,18 +158,6 @@ export const useUiStore = defineStore('ui', () => {
     { flush: 'sync' },
   );
 
-  // 账号登录已整体移除：拦截一切登录入口触发，保持关闭并统一提示。
-  watch(
-    loginModalOpen,
-    (open) => {
-      if (open) {
-        loginModalOpen.value = false;
-        showToast('当前版本已移除账号登录');
-      }
-    },
-    { flush: 'sync' },
-  );
-
   function openSongActions(song: Song, context: PlaylistActionContext | null = null) {
     echoSystem.haptic('light');
     actionSheetContext.value = context;

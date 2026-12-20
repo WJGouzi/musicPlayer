@@ -44,6 +44,7 @@ import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { createPlayabilityRefiner } from '@/services/playback/playability';
 import SongRow from '@/components/SongRow.vue';
+import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import SegmentedControl from '@/components/SegmentedControl.vue';
 import FollowedArtists from '@/components/FollowedArtists.vue';
 import PlaylistCover from '@/components/PlaylistCover.vue';
@@ -696,6 +697,16 @@ onUnmounted(() => {
             @click="handleManualSync"
           >
             <Icon :icon="iconRefresh" class="w-4.5 h-4.5" :class="{ 'animate-spin': syncing }" />
+          </button>
+          <button
+            v-else-if="player.neteaseSummary"
+            type="button"
+            class="w-9 h-9 rounded-full bg-transparent border-0 flex items-center justify-center am-accent-text am-tap"
+            aria-label="刷新网易云红心歌曲"
+            :disabled="player.neteaseSummary.state === 'checking'"
+            @click="pluginRuntime.refreshNetease(true)"
+          >
+            <Icon :icon="iconRefresh" class="w-4.5 h-4.5" :class="{ 'animate-spin': player.neteaseSummary.state === 'checking' }" />
           </button>
           <button
             type="button"

@@ -100,9 +100,9 @@ describe('v2.6.3 Single-Canvas 3D CoverFlow, Landscape Stage Sync & Folia UX Pol
     expect(lsVue).not.toContain('settings.landscapeDefaultMode = next');
 
     const accountVue = read('src/components/SettingsTabPanel.vue');
-    expect(accountVue).toContain('data-landscape-default-mode-setting');
-    expect(accountVue).toContain('effectiveLandscapeDefaultMode');
-    expect(accountVue).toContain('landscapeDefaultModeOptions');
+    expect(accountVue).not.toContain('data-landscape-default-mode-setting');
+    expect(accountVue).not.toContain('effectiveLandscapeDefaultMode');
+    expect(accountVue).not.toContain('landscapeDefaultModeOptions');
     expect(zhCN['settings.landscapeDefaultMode']).toBe('默认横屏舞台');
     expect(zhTW['settings.landscapeDefaultMode']).toBe('預設橫屏舞台');
     expect(enUS['settings.landscapeDefaultMode']).toBe('Default Landscape Stage');

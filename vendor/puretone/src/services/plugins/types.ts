@@ -1,3 +1,4 @@
+import type { NeteaseAccount, NeteaseCheck, NeteaseGrant } from '@/services/playback/neteaseUsage';
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import type { NativeHttpRequestOptions, NativeHttpResponse } from '@/native/echoHttp';
 import type { WebAuthLoginOptions, WebAuthLoginResult } from '@/native/echoWebAuth';
@@ -160,6 +161,9 @@ export interface PluginAccountSummary {
 }
 
 export interface PluginResolvedAudio {
+  sourcePlatform?: string;
+  externalId?: string;
+  vipCheck?: NeteaseCheck;
   url: string;
   quality: AudioQuality;
   sourceTag: string;
@@ -167,6 +171,10 @@ export interface PluginResolvedAudio {
 }
 
 export interface MeluneAudioResolverProvider {
+  getNeteaseAccount?: () => NeteaseAccount | null;
+  readNeteaseList?: (id: string, session: string, preview?: boolean) => Promise<Song[]>;
+  refreshNetease?: (force?: boolean) => Promise<void> | void;
+  confirmNetease?: (check: NeteaseCheck) => Promise<NeteaseGrant | null>;
   id?: string;
   label?: string;
   searchCandidates: (song: Song, quality: AudioQuality) => Promise<UnblockCandidate[]>;
@@ -176,6 +184,7 @@ export interface MeluneAudioResolverProvider {
     expectedDurationSec?: number,
   ) => Promise<{ url: string; quality: AudioQuality; headers?: Record<string, string>; sourceTag?: string } | null>;
   resolveFallback: (song: Song, quality: AudioQuality) => Promise<PluginResolvedAudio | null>;
+  resolveFmAlternative?: (song: Song, quality: AudioQuality, floor: AudioQuality) => Promise<PluginResolvedAudio | null>;
   getPinned?: (song: Song) => Promise<PinnedSource | null>;
   pin?: (
     song: Song,
@@ -856,6 +865,7 @@ export interface MelunePluginContext {
 }
 
 export interface MeluneSearchProvider {
+  discoverFm?: (round: number) => Promise<{ songs: Song[]; collection?: string }>;
   id?: string;
   label: string;
   badge?: string;

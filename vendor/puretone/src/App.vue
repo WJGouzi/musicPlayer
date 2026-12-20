@@ -19,11 +19,16 @@ import { checkForAppUpdate, FALLBACK_APP_VERSION, UPDATE_PROMPT_DISABLED, type R
 import { buildLocalSyncEnvelope, mergeIncomingLanStatsPayload } from '@/services/sync/meluneSyncRunner';
 import { useSettingsStore } from '@/stores/settings';
 import { useAccountsStore } from '@/stores/accounts';
+import { useDailyVipStore } from '@/stores/dailyVip';
+import { resetKugouPlayability } from '@/services/playback/playability';
 import { usePluginsStore } from '@/stores/plugins';
 import { useHomeGreetingStore } from '@/stores/homeGreeting';
 import { useFollowedArtistsStore } from '@/stores/followedArtists';
+import { useMusicLists } from '@/stores/musicLists';
 import { usePlayerStore } from '@/stores/player';
 import { useStatsStore } from '@/stores/stats';
+import { useVipHistoryStore } from '@/stores/vipHistory';
+import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import { useUiStore } from '@/stores/ui';
 import { useNetworkStore } from '@/stores/network';
 import { formatDevicePlatformLabel, useConnectStore } from '@/services/sync/meluneConnectService';
@@ -76,11 +81,14 @@ const mountedOverlays = reactive({
 const router = useRouter();
 const settings = useSettingsStore();
 const accounts = useAccountsStore();
+const dailyVip = useDailyVipStore();
 const plugins = usePluginsStore();
 const player = usePlayerStore();
+const musicLists = useMusicLists();
 const greeting = useHomeGreetingStore();
 const followedArtists = useFollowedArtistsStore();
 const stats = useStatsStore();
+const vipHistory = useVipHistoryStore();
 const ui = useUiStore();
 const network = useNetworkStore();
 const connect = useConnectStore();
@@ -455,6 +463,7 @@ function startOnlineServicesOnce() {
   if (onlineServicesStarted) return;
   onlineServicesStarted = true;
   complianceReady.value = true;
+  void pluginRuntime.refreshNetease().catch(() => {});
   if (activeShellMode.value === 'mobile') void greeting.refresh();
 
   void initKugouEngine().then(() => {
@@ -469,6 +478,7 @@ function startOnlineServicesOnce() {
       }
     });
   }
+  tryDailyVip();
   if (pendingOpenNowPlayingOnConsent && player.currentSong) {
     pendingOpenNowPlayingOnConsent = false;
     ui.openNowPlaying('cover');
@@ -623,6 +633,18 @@ watch(
   { immediate: true },
 );
 
+function tryDailyVip() {
+  if (onlineServicesStarted && activeShellMode.value === 'mobile') void dailyVip.claim();
+}
+
+// Also covers a first login later in the day and an offline launch.
+watch([() => accounts.isLoggedIn, () => accounts.activeAccount, () => network.isOnline], tryDailyVip);
+watch([() => accounts.activeUserId, () => accounts.activeAccount?.tvipEndTime, () => dailyVip.syncRevision], () => {
+  if (!onlineServicesStarted) return;
+  void resetKugouPlayability();
+  player.syncNativeContextAndCatalog(true);
+});
+
 watch(
   () => network.lastRecoveredAt,
   (ts) => {
@@ -636,7 +658,7 @@ watch(
 );
 
 watch(
-  () => [accounts.activeAccount?.userid || '', accounts.activeAccount?.token || '', accounts.activeAccount?.vipType || 0],
+  () => [accounts.activeAccount?.userid || '', accounts.activeAccount?.token || '', accounts.activeAccount?.vipType || 0, accounts.activeAccount?.vipToken || ''],
   () => {
     player.syncNativeContextAndCatalog(false);
     if (!desktopMode.value && onlineServicesStarted && plugins.hasDeviceConnectCapability) {
@@ -761,6 +783,10 @@ function onAppReturn() {
   wasInBackground = false;
   if (!onlineServicesStarted || activeShellMode.value !== 'mobile') return;
   player.shuffleFavorites();
+  musicLists.shuffle();
+  vipHistory.refreshDate();
+  void pluginRuntime.refreshNetease().catch(() => {});
+  tryDailyVip();
   void greeting.refresh();
 }
 function onAppVisibility() {
@@ -877,10 +903,12 @@ onMounted(async () => {
   await Promise.all([
     settings.hydrate(),
     accounts.hydrate({ deferNetworkRefresh: true }),
+    dailyVip.hydrate(),
     plugins.hydrate(resolvedAppVersion),
     player.hydrate(),
     followedArtists.hydrate(),
     stats.hydrate(),
+    vipHistory.hydrate(),
     hydratePlaylistCoverCache(),
   ]);
 

@@ -15,6 +15,12 @@ const router = createRouter({
       meta: { tab: 'home', depth: 0, title: 'Home' },
     },
     {
+      path: '/home/cards',
+      name: 'home-cards',
+      component: () => import('@/views/HomeCardsView.vue'),
+      meta: { tab: 'home', depth: 1, title: '编辑首页卡片' },
+    },
+    {
       path: '/library',
       name: 'library',
       component: () => import('@/views/LibraryView.vue'),
@@ -43,6 +49,12 @@ const router = createRouter({
       name: 'search',
       component: () => import('@/views/SearchView.vue'),
       meta: { tab: 'search', depth: 1, title: 'Search' },
+    },
+    {
+      path: '/my-lists/:listId?',
+      name: 'my-lists',
+      component: () => import('@/views/MusicListsView.vue'),
+      meta: { tab: 'home', depth: 1, title: '我的歌单' },
     },
     {
       path: '/playlist/:id',

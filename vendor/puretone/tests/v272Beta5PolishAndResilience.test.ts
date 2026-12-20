@@ -307,19 +307,23 @@ describe('MELUNE v2.7.2-beta.5 Flicker Fix, Audio Layout, Orb 3-Tier Return, Wea
       player.currentIndex = 1;
       player.queueSource = 'fm';
       player.playMode = 'shuffle';
-      const api = vi.spyOn(kugouApi, 'getPersonalFm')
-        .mockResolvedValueOnce({ songs: [song('a')], markList: '1' })
-        .mockResolvedValueOnce({ songs: [song('b'), song('c'), song('c')], markList: '2' })
-        .mockImplementation(() => new Promise(() => {}));
+      const api = vi.spyOn(kugouApi, 'getPersonalFm').mockImplementation(async params => {
+        if (params?.songPoolId !== 0) return { songs: [], markList: 'other' };
+        if (!params.markList) return { songs: [song('a')], markList: '1' };
+        if (params.markList !== '1') return new Promise(() => {});
+        await new Promise(resolve => setTimeout(resolve, 300));
+        return { songs: [song('b'), song('c'), song('c')], markList: '2' };
+      });
       vi.spyOn(echoPlayer, 'load').mockResolvedValue(undefined);
       expect(player.upcomingNextSong).toBeNull();
       const pending = Promise.all([player.next(), player.next()]);
       await vi.advanceTimersByTimeAsync(100);
-      expect(api).toHaveBeenCalledTimes(1);
+      const primary = api.mock.calls.filter(([p]) => p?.songPoolId === 0);
+      expect(primary.map(([p]) => p?.markList)).toEqual(['', '1']);
       expect(player.currentSong?.id).toBe('b');
       await vi.advanceTimersByTimeAsync(1200);
       await pending;
-      expect(api.mock.calls[1][0]?.markList).toBe('1');
+      expect(primary[1][0]?.action).toBe('play');
       expect(player.queue.map(s => s.id)).toEqual(['a', 'b', 'c']);
       expect(player.currentSong?.id).toBe('c');
     } finally {

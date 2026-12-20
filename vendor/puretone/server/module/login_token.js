@@ -46,7 +46,7 @@ module.exports = (params, useAxios) => {
 
   return new Promise((resolve, reject) => {
     useAxios({
-      baseURL: 'http://login.user.kugou.com',
+      headers: { 'x-router': 'login.user.kugou.com' },
       url: `/v5/login_by_token`,
       method: 'POST',
       data: dataMap,

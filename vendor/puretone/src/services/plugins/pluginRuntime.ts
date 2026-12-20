@@ -1,4 +1,5 @@
 import CryptoJS from 'crypto-js';
+import { NETEASE_ID, neteaseAccount, type NeteaseCheck } from '@/services/playback/neteaseUsage';
 import type { AudioQuality, ParsedLyrics, PinnedSource, Song, UnblockCandidate } from '@/types/music';
 import { nativeHttpRequest, type NativeHttpRequestOptions } from '@/native/echoHttp';
 import {
@@ -330,6 +331,13 @@ class MelunePluginRuntime {
   }
 
   private emitPanelUpdate(pluginId: string) {
+    if (pluginId === NETEASE_ID) {
+      const source = this.loaded.get(pluginId);
+      try {
+        const profile = !this.safeMode && !source?.lastError && source?.audioResolvers[0]?.getNeteaseAccount?.();
+        neteaseAccount.value = profile || null;
+      } catch { neteaseAccount.value = null; }
+    }
     for (const cb of this.panelListeners) {
       try {
         cb(pluginId);
@@ -1138,6 +1146,7 @@ class MelunePluginRuntime {
     const existing = this.loaded.get(pluginId);
     if (!existing) return;
     this.loaded.delete(pluginId);
+    if (pluginId === NETEASE_ID) neteaseAccount.value = null;
     if (existing.audioEffectHandler) {
       await this.resetVocalRemovalHost();
     }
@@ -1292,6 +1301,19 @@ class MelunePluginRuntime {
     return list;
   }
 
+  async discoverFm(providerId: string, round: number): Promise<{ songs: Song[]; collection?: string }> {
+    const entry = this.loaded.get(providerId);
+    if (this.safeMode || !entry || entry.lastError) return { songs: [] };
+    const provider = entry.searchProviders.find(p => p.discoverFm);
+    if (!provider?.discoverFm) return { songs: [] };
+    const result = await provider.discoverFm(round);
+    if (this.safeMode || this.loaded.get(providerId) !== entry) return { songs: [] };
+    return {
+      songs: result.songs.slice(0, 60).map(song => ({ ...song, sourcePluginId: providerId })),
+      collection: result.collection,
+    };
+  }
+
   async searchViaProvider(
     providerId: string,
     query: string,
@@ -1399,15 +1421,49 @@ class MelunePluginRuntime {
     return merged.sort((a, b) => b.score - a.score).slice(0, 16);
   }
 
+  async readNeteaseList(id: string, session: string, preview = false): Promise<Song[]> {
+    const entry = this.loaded.get(NETEASE_ID);
+    const read = entry?.audioResolvers[0]?.readNeteaseList;
+    const allowed = () => !this.safeMode && entry && !entry.lastError &&
+      session === neteaseAccount.value?.session && neteaseAccount.value?.playlists?.some(list => list.id === id);
+    if (!read || !allowed()) throw new Error('请先连接网易云账号');
+    const songs = await read(id, session, preview);
+    if (!allowed()) throw new Error('账号已切换');
+    return songs.filter(s => /^ncm_\d+$/.test(s.id) && s.title && s.sourcePluginId === NETEASE_ID);
+  }
+
+  async refreshNetease(force = false) {
+    const entry = this.loaded.get(NETEASE_ID);
+    if (this.safeMode || !entry || entry.lastError) return;
+    await entry.audioResolvers[0]?.refreshNetease?.(force);
+  }
+
+  async confirmNetease(check: NeteaseCheck) {
+    const entry = this.loaded.get(NETEASE_ID);
+    if (this.safeMode || !entry || entry.lastError || check.session !== neteaseAccount.value?.session) return null;
+    return entry.audioResolvers[0]?.confirmNetease?.(check) ?? null;
+  }
+
+  private checkedAudio<T extends { vipCheck?: NeteaseCheck; url: string; quality: AudioQuality }>(
+    resolver: MeluneAudioResolverProvider, stream: T,
+  ): T {
+    const check = stream.vipCheck;
+    if (!check) return stream;
+    if (this.loaded.get(NETEASE_ID)?.audioResolvers[0] === resolver &&
+        check.version === 'netease' && check.session === neteaseAccount.value?.session &&
+        check.quality === stream.quality && /^\d+$/.test(check.trackId)) return stream;
+    return { ...stream, vipCheck: undefined };
+  }
+
   async resolveAudioCandidate(
     candidate: UnblockCandidate,
     quality: AudioQuality,
     expectedDurationSec = 0,
-  ): Promise<{ url: string; quality: AudioQuality; headers?: Record<string, string>; sourceTag?: string } | null> {
+  ): Promise<{ url: string; quality: AudioQuality; headers?: Record<string, string>; sourceTag?: string; vipCheck?: NeteaseCheck } | null> {
     for (const resolver of this.getActiveAudioResolvers()) {
       try {
         const res = await resolver.resolveCandidate(candidate, quality, expectedDurationSec);
-        if (res?.url && /^https?:\/\//i.test(res.url)) return res;
+        if (res?.url && /^https?:\/\//i.test(res.url)) return this.checkedAudio(resolver, res);
       } catch {
         // try next resolver
       }
@@ -1418,7 +1474,7 @@ class MelunePluginRuntime {
   async resolveFallbackAudio(
     song: Song,
     quality: AudioQuality,
-    options?: { priorityOrder?: string[]; onlyPluginId?: string },
+    options?: { priorityOrder?: string[]; onlyPluginId?: string; fmFloor?: AudioQuality },
   ): Promise<PluginResolvedAudio | null> {
     // 自动多音源兜底：仅在优先级最高的前 5 个可用音源中依次查找，命中即播
     const maxAutoSources = 5;
@@ -1430,8 +1486,10 @@ class MelunePluginRuntime {
     const resolvers = options?.onlyPluginId ? candidates : candidates.slice(0, maxAutoSources);
     for (const resolver of resolvers) {
       try {
-        const res = await resolver.resolveFallback(song, quality);
-        if (res?.url && /^https?:\/\//i.test(res.url)) return res;
+        const res = options?.fmFloor && song.fm && !song.queuedByUser && resolver.resolveFmAlternative
+          ? await resolver.resolveFmAlternative(song, quality, options.fmFloor)
+          : await resolver.resolveFallback(song, quality);
+        if (res?.url && /^https?:\/\//i.test(res.url)) return this.checkedAudio(resolver, res);
       } catch {
         // isolate resolver errors
       }

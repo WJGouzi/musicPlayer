@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import VipUsageBadge from './VipUsageBadge.vue';
 import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
@@ -219,8 +220,9 @@ function onTouchCancel() {
         </div>
 
         <div class="flex-1 min-w-0">
-          <div class="text-[15px] font-semibold truncate leading-tight text-[var(--text-primary)]">
-            {{ player.currentSong.title }}
+          <div class="text-[15px] font-semibold flex items-center gap-1.5 leading-tight text-[var(--text-primary)]">
+            <span class="truncate">{{ player.currentSong.title }}</span>
+            <VipUsageBadge :grant="player.currentVipGrant" v-if="player.currentUsesVip" />
           </div>
           <div
             class="mini-subtitle"

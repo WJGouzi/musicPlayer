@@ -7,15 +7,19 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import iconDevices from '@iconify/icons-tabler/devices';
 import { useAccountsStore } from '@/stores/accounts';
+import { useDailyVipStore } from '@/stores/dailyVip';
 import { usePluginsStore } from '@/stores/plugins';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
+import DailyVipCard from './DailyVipCard.vue';
 import ListeningStatsChart from './ListeningStatsChart.vue';
 import LoginDevicesSheet from './LoginDevicesSheet.vue';
 
+defineProps<{ accountOnly?: boolean }>();
 const accounts = useAccountsStore();
+const vip = useDailyVipStore();
 const plugins = usePluginsStore();
 const ui = useUiStore();
 const { t } = useI18n();
@@ -84,16 +88,13 @@ const compactMetaLine = computed(() => {
   if (shortRegionTag.value) {
     parts.push(`${genderLabel.value} · ${shortRegionTag.value}`);
   }
-  if (acc.tvipEndTime) {
-    parts.push(`至 ${acc.tvipEndTime.slice(0, 10)}`);
-  }
   return parts.join(' · ');
 });
 </script>
 
 <template>
   <!-- Apple Music Replay Editorial Profile Hero Card (Light/Dark Dual-Mode Airy Frosted Glass) -->
-  <section v-if="accounts.isLoggedIn" class="profile-hero-card" data-profile-hero-card>
+  <section v-if="accountOnly && accounts.isLoggedIn" class="profile-hero-card" data-profile-hero-card>
     <img
       v-if="activeAcc?.avatar"
       :src="activeAcc.avatar"
@@ -117,7 +118,7 @@ const compactMetaLine = computed(() => {
           <div class="flex items-center gap-1.5 min-w-0">
             <span class="text-[17px] font-bold profile-hero-title tracking-tight truncate">{{ activeAcc.nickname }}</span>
             <span
-              v-if="activeAcc.isVip || activeAcc.tvipEndTime"
+              v-if="activeAcc.isVip"
               class="px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold text-white shrink-0 leading-none"
               style="background: linear-gradient(90deg, #ff453a 0%, #ff9f0a 100%);"
             >
@@ -176,6 +177,7 @@ const compactMetaLine = computed(() => {
           <button
             type="button"
             class="w-7 h-7 rounded-full bg-transparent border-0 flex items-center justify-center profile-hero-muted"
+            aria-label="退出此账号"
             @click.stop="accounts.removeAccount(acc.userid)"
           >
             <Icon :icon="iconTrash" class="w-3.5 h-3.5" />
@@ -231,8 +233,10 @@ const compactMetaLine = computed(() => {
     </div>
   </section>
 
+  <DailyVipCard v-if="accountOnly || (accounts.activeAccount && vip.showOnProfile)" />
+
   <!-- Pinned Extension Quick-Launch Capsules (zero space when none pinned) -->
-  <section v-if="plugins.pinnedPanelPlugins.length" class="space-y-1.5" data-pinned-plugin-bar>
+  <section v-if="!accountOnly && plugins.pinnedPanelPlugins.length" class="space-y-1.5" data-pinned-plugin-bar>
     <div class="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--text-secondary)] px-2">
       {{ t('plugins.pinnedQuickBar') }}
     </div>
@@ -270,9 +274,11 @@ const compactMetaLine = computed(() => {
     </div>
   </section>
 
-  <slot />
-  <ListeningStatsChart />
-  <LoginDevicesSheet :open="devicesSheetOpen" @close="devicesSheetOpen = false" />
+  <LoginDevicesSheet v-if="accountOnly" :open="devicesSheetOpen" @close="devicesSheetOpen = false" />
+  <template v-else>
+    <slot />
+    <ListeningStatsChart />
+  </template>
 </template>
 
 <style scoped>

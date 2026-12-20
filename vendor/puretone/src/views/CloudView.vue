@@ -335,7 +335,7 @@ onUnmounted(() => {
           {{
             accounts.isLoggedIn
               ? `${totalCount || songs.length} 首云盘曲目${maxBytes > 0 ? ` · 已用 ${formatBytes(usedBytes)} / ${formatBytes(maxBytes)}` : ''}`
-              : '当前版本已关闭账号登录入口'
+              : '登录酷狗账号后同步音乐云盘'
           }}
         </p>
 
@@ -358,8 +358,9 @@ onUnmounted(() => {
           </div>
           <div class="text-[16px] font-semibold text-[var(--text-primary)]">音乐云盘</div>
           <p class="text-[13px] text-[var(--text-secondary)] leading-relaxed m-0">
-            同步酷狗账号内的私有上传音频，支持本机上传与云端秒传，随时在手机、电脑、车机与电视跨端播放。当前版本已关闭账号登录入口。
+            同步酷狗账号内的私有上传音频，支持本机上传与云端秒传，随时在手机、电脑、车机与电视跨端播放。
           </p>
+          <button type="button" class="am-accent-text bg-transparent border-0 font-semibold p-2" @click="ui.loginModalOpen = true">登录酷狗</button>
         </div>
       </div>
 

@@ -7,11 +7,11 @@ module.exports = (params, useAxios) => {
   };
 
   return useAxios({
-    baseURL: 'http://login.user.kugou.com',
+    headers: { 'x-router': 'login.user.kugou.com' },
     url: '/v7/send_mobile_code',
     method: 'POST',
     data: dataMap,
     encryptType: 'android',
-    cookie: {mid: params?.cookie?.KUGOU_API_MID},
+    cookie: params?.cookie || {},
   });
 };

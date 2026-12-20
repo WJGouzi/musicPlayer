@@ -11,6 +11,7 @@ import type { PlaylistSummary } from '@/types/music';
 import { getPlaylistCacheKey } from '@/services/playback/playlistCoverResolver';
 import { useAccountsStore } from '@/stores/accounts';
 import { usePlaylistsStore } from '@/stores/playlists';
+import { useMusicLists } from '@/stores/musicLists';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import { useDraggableSheet } from '@/composables/useDraggableSheet';
@@ -19,6 +20,9 @@ import PlaylistCover from './PlaylistCover.vue';
 
 const accounts = useAccountsStore();
 const playlistsStore = usePlaylistsStore();
+const lists = useMusicLists();
+const localName = ref('');
+const localCreate = ref(false);
 const ui = useUiStore();
 const { t } = useI18n();
 
@@ -38,11 +42,18 @@ const dragSheet = useDraggableSheet({
   onDismiss: close,
 });
 
+watch(() => accounts.isLoggedIn, loggedIn => {
+  if (loggedIn && isOpen.value) void playlistsStore.fetchPlaylists(false);
+});
+
 watch(
   isOpen,
   (open) => {
     if (open) {
       dragSheet.reset();
+      void lists.hydrate();
+      localName.value = '';
+      localCreate.value = false;
       creatingOpen.value = false;
       newName.value = '';
       newPrivate.value = false;
@@ -58,6 +69,21 @@ watch(
 function close() {
   if (submittingId.value || creatingAndAdding.value) return;
   ui.addToPlaylistSongs = null;
+}
+
+async function saveLocal(id?: string) {
+  if (submittingId.value || creatingAndAdding.value || !songs.value.length) return;
+  submittingId.value = id || 'local-create';
+  try {
+    const count = id ? await lists.add(id, songs.value) :
+      (await lists.create(localName.value, songs.value), songs.value.length);
+    ui.showToast(count ? '已加入歌单' : '歌曲已在该歌单中');
+    ui.addToPlaylistSongs = null;
+  } catch (e) {
+    ui.showToast(e instanceof Error ? e.message : '保存失败');
+  } finally {
+    submittingId.value = null;
+  }
 }
 
 async function handlePickPlaylist(pl: PlaylistSummary) {
@@ -173,9 +199,25 @@ async function handleCreateAndAdd() {
             @touchend.passive="dragSheet.onBodyTouchEnd"
             @touchcancel.passive="dragSheet.onBodyTouchEnd"
           >
+            <section class="rounded-[20px] bg-[var(--bg-card)] px-4 divide-y divide-[var(--hairline)]">
+              <button type="button" class="w-full text-left py-4 am-accent-text font-semibold flex items-center gap-2"
+                @click="localCreate = !localCreate"><Icon :icon="iconPlus" class="w-5 h-5" />新建歌单</button>
+              <form v-if="localCreate" class="flex items-center gap-2 py-3" @submit.prevent="saveLocal()">
+                <input v-model="localName" class="flex-1 min-w-0 rounded-xl bg-[var(--bg-subtle)] px-3 h-10"
+                  maxlength="50" placeholder="歌单名称" aria-label="歌单名称" />
+                <button class="am-accent-text font-semibold" :disabled="!localName.trim() || !!submittingId">创建并加入</button>
+              </form>
+              <button v-for="item in lists.ordered" :key="item.id" type="button" @click="saveLocal(item.id)"
+                class="w-full flex items-center py-3 gap-3 text-left" :disabled="!!submittingId">
+                <Icon :icon="iconMusic" class="w-5 h-5 am-accent-text" />
+                <span class="flex-1 truncate">{{ item.name }}</span>
+                <span class="text-xs text-[var(--text-secondary)]">{{ item.count }} 首</span>
+              </button>
+            </section>
             <!-- Not Logged In State -->
             <div v-if="!accounts.isLoggedIn" class="rounded-[20px] bg-[var(--bg-card)] p-6 text-center space-y-3">
-              <p class="text-[14px] text-[var(--text-secondary)] m-0">当前版本已移除账号登录，仅支持播放与本地收藏</p>
+              <p class="text-[14px] text-[var(--text-secondary)] m-0">登录酷狗账号后可添加到云端歌单</p>
+              <button type="button" class="am-accent-text bg-transparent border-0 font-semibold p-2" @click="ui.loginModalOpen = true">登录酷狗</button>
             </div>
 
             <template v-else>
@@ -191,7 +233,7 @@ async function handleCreateAndAdd() {
                   </div>
                   <div class="min-w-0 flex-1">
                     <div class="text-[15px] font-semibold am-accent-text">{{ t('playlist.createAndAdd') }}</div>
-                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">{{ t('playlist.createTitle') }}</div>
+                    <div class="text-[11.5px] text-[var(--text-secondary)] mt-0.5">酷狗云端歌单</div>
                   </div>
                 </button>
 

@@ -278,7 +278,7 @@ function clearHistory() {
             v-for="(song, idx) in songs"
             :key="song.hash || `${song.id}-${idx}`"
             :song="song"
-            @play="player.playQueue(songs, idx)"
+            @play="player.playQueue(songs, idx, undefined, { source: 'search' })"
           />
         </template>
       </div>

@@ -3,8 +3,15 @@ import { echoPlayer } from '@/native/echoPlayer';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import { extractUrlsFromPayload, getTrackKey } from './trackUtils';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
+import { fmStreamChoice } from './fmVip';
+import { officialCheck } from './vipUsage';
+import { neteaseAccount, type PlaybackCheck } from './neteaseUsage';
 
 export interface ResolvedStream {
+  pinned?: boolean;
+  sourcePlatform?: string;
+  externalId?: string;
+  vipCheck?: PlaybackCheck;
   url: string;
   quality: AudioQuality;
   sourceTag: string;
@@ -40,9 +47,11 @@ export interface ExtractedQualityHashes {
 }
 
 interface CachedStreamEntry {
+  neteaseSession?: string;
   stream: ResolvedStream;
   quality: AudioQuality;
   cachedAt: number;
+  external: boolean;
 }
 
 export const PREFETCH_TTL_MS = 5 * 60 * 1000;
@@ -103,11 +112,29 @@ export function buildAudioCacheKey(
   return `v2:${baseKey}:${quality}:${bucket}`;
 }
 
+// Carry only fresh in-memory plugin streams into the Android queue. Never persist
+// headers or extend the original URL lifetime on subsequent catalogue syncs.
+export function fmNativeStream(song: Song, quality: AudioQuality, priority?: string[]) {
+  if (!song.fm) return {};
+  const cached = resolvedCache.get(getTrackKey(song));
+  if (!cached || cached.quality !== quality || cached.cachedAt + PREFETCH_TTL_MS <= Date.now()) return {};
+  const stream = song.queuedByUser ? cached.stream : fmStreamChoice(cached.stream, priority);
+  if (!song.sourcePluginId && !stream.isUnblocked && !stream.vipCheck) return {};
+  if (cached.neteaseSession !== undefined && cached.neteaseSession !== (neteaseAccount.value?.session || '')) return {};
+  if (!stream.url || stream.sourceTag === '试听片段') return {};
+  return {
+    resolvedUrl: stream.url, externalExpiresAt: cached.cachedAt + PREFETCH_TTL_MS,
+    externalHeaders: stream.headers, externalCacheKey: stream.cacheKey,
+    externalVipCheck: stream.vipCheck,
+  };
+}
+
 export function getCachedResolvedStream(song: Song, quality: AudioQuality): ResolvedStream | null {
   const key = getTrackKey(song);
   const entry = resolvedCache.get(key);
   if (!entry) return null;
-  if (entry.quality !== quality || Date.now() - entry.cachedAt > PREFETCH_TTL_MS) {
+  if (entry.quality !== quality || Date.now() - entry.cachedAt > PREFETCH_TTL_MS ||
+      (entry.neteaseSession !== undefined && entry.neteaseSession !== (neteaseAccount.value?.session || ''))) {
     resolvedCache.delete(key);
     return null;
   }
@@ -116,10 +143,21 @@ export function getCachedResolvedStream(song: Song, quality: AudioQuality): Reso
 
 export function setCachedResolvedStream(song: Song, quality: AudioQuality, stream: ResolvedStream): void {
   const key = getTrackKey(song);
-  resolvedCache.set(key, { stream, quality, cachedAt: Date.now() });
+  const external = Boolean(song.sourcePluginId && stream.isUnblocked);
+  const neteaseSession = classifyAudioSourceBucket(stream.sourceTag, stream.isUnblocked) === 'netease'
+    ? (neteaseAccount.value?.session || '') : undefined;
+  resolvedCache.set(key, { stream, quality, cachedAt: Date.now(), external, neteaseSession });
   if (resolvedCache.size > 40) {
     const firstKey = resolvedCache.keys().next().value;
     if (firstKey) resolvedCache.delete(firstKey);
+  }
+}
+
+// Membership affects the whole KuGou catalogue, including tracks outside the
+// queue. Keep independently resolved FM streams with their original expiry.
+export function clearKugouStreams(): void {
+  for (const [key, entry] of resolvedCache) {
+    if (!entry.external) resolvedCache.delete(key);
   }
 }
 
@@ -543,6 +581,7 @@ export async function resolvePlayableStream(
     enableUnblock?: boolean;
     bypassCache?: boolean;
     forceUnblock?: boolean;
+    officialOnly?: boolean;
     sourcePriority?: string[];
   } = {},
 ): Promise<ResolvedStream> {
@@ -567,10 +606,10 @@ export async function resolvePlayableStream(
     };
   }
 
-  const hasPluginResolver = pluginRuntime.hasAudioResolvers();
+  const hasPluginResolver = !options.officialOnly && pluginRuntime.hasAudioResolvers();
   const enablePluginFallback = options.enableUnblock !== false && hasPluginResolver;
   const forcePluginFallback = Boolean(options.forceUnblock) && hasPluginResolver;
-  const bypassCache = Boolean(options.bypassCache || forcePluginFallback);
+  const bypassCache = Boolean(options.officialOnly || options.bypassCache || forcePluginFallback);
 
   // 0a. Fast return from in-memory prefetch cache (instant track switch!)
   if (!bypassCache) {
@@ -621,6 +660,7 @@ export async function resolvePlayableStream(
       if (resolvedExt) {
         const res: ResolvedStream = {
           ...resolvedExt,
+          pinned: true,
           isUnblocked: true,
           cacheKey: buildAudioCacheKey(song, resolvedExt.quality, resolvedExt.sourceTag, true),
           availableQualities: qualitiesUpTo(resolvedExt.quality),
@@ -644,7 +684,7 @@ export async function resolvePlayableStream(
   // 0c. Origin-First: tracks played directly from a music-source search tab or plugin page
   // try their originating plugin's direct stream resolver FIRST before falling back globally.
   const originPluginId = String(song.sourcePluginId || '').trim();
-  if (!forcePluginFallback && originPluginId && pluginRuntime.hasAudioResolver(originPluginId)) {
+  if (!options.officialOnly && !forcePluginFallback && originPluginId && pluginRuntime.hasAudioResolver(originPluginId)) {
     const originResolved = await pluginRuntime.resolveFallbackAudio(song, preferredQuality, {
       onlyPluginId: originPluginId,
     });
@@ -734,7 +774,7 @@ export async function resolvePlayableStream(
                 cacheKey: buildAudioCacheKey(song, verified.quality, verified.sourceTag, false),
                 availableQualities: [verified.quality],
               };
-              setCachedResolvedStream(song, preferredQuality, recoveredStream);
+              if (!options.officialOnly) setCachedResolvedStream(song, preferredQuality, recoveredStream);
               return recoveredStream;
             }
           } catch {
@@ -784,8 +824,10 @@ export async function resolvePlayableStream(
       pushAttempt(hashes.mp3320 || catalogHash, '320', '320', true);
     }
 
-    pushAttempt(hashes.ogg128, '128', '128', false);
+    // The v5 tracker normally serves the standard MP3 even on an OGG
+    // request. Ask for the exact file first so its receipt can be checked.
     pushAttempt(hashes.mp3128 || catalogHash, '128', '128', false);
+    pushAttempt(hashes.ogg128, '128', '128', false);
     pushAttempt(catalogHash, '', '128', false);
     pushAttempt(catalogHash, '128', '128', true);
 
@@ -842,6 +884,9 @@ export async function resolvePlayableStream(
           ? Array.from(new Set<AudioQuality>([...availableQualities, verified.quality]))
           : undefined;
         const candidate: ResolvedStream = {
+          vipCheck: !trial && verified.quality === attempt.label && attempt.quality
+            ? officialCheck(res, attempt.hash, verified.quality, attempt.useNew ? 6 : 5, chosenUrl)
+            : undefined,
           url: chosenUrl,
           quality: verified.quality,
           sourceTag: verified.sourceTag,
@@ -855,7 +900,8 @@ export async function resolvePlayableStream(
           continue;
         }
         const candRank = QUALITY_TIER_RANK[candidate.quality] || 1;
-        if (!bestOfficial || candRank > (QUALITY_TIER_RANK[bestOfficial.quality] || 0)) {
+        if (!bestOfficial || candRank > (QUALITY_TIER_RANK[bestOfficial.quality] || 0) ||
+            (candidate.quality === bestOfficial.quality && candidate.vipCheck && !bestOfficial.vipCheck)) {
           bestOfficial = candidate;
         }
         // Satisfied requested quality (or attempt already stepped down to <= candidate quality) -> return immediately!
@@ -868,7 +914,7 @@ export async function resolvePlayableStream(
               .some((rem) => (QUALITY_TIER_RANK[rem.label] || 1) > candRank);
           if (!remainingBetter) {
             const finalized = finalizeOfficialQualities(bestOfficial);
-            setCachedResolvedStream(song, preferredQuality, finalized);
+            if (!options.officialOnly) setCachedResolvedStream(song, preferredQuality, finalized);
             return finalized;
           }
         }
@@ -879,10 +925,11 @@ export async function resolvePlayableStream(
 
     if (bestOfficial) {
       const finalized = finalizeOfficialQualities(bestOfficial);
-      setCachedResolvedStream(song, preferredQuality, finalized);
+      if (!options.officialOnly) setCachedResolvedStream(song, preferredQuality, finalized);
       return finalized;
     }
 
+    if (options.officialOnly) throw new Error('No matching official stream');
     // 1b. KuGou Concept Edition Official Favorite-Page Unlock (`ppage_id=356753938`, md3Music / EchoMusic parity):
     // Tracks favorited in the user's KuGou account can unlock full official playback even when marked no-copyright/gray!
     // Must execute BEFORE external unblock plugins and BEFORE 30s trial snippets.

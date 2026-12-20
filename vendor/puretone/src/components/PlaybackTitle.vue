@@ -1,5 +1,7 @@
 <script setup lang="ts">
-defineProps<{ title: string }>();
+import VipUsageBadge from './VipUsageBadge.vue';
+import type { NeteaseGrant } from '@/services/playback/neteaseUsage';
+defineProps<{ title: string; vip?: boolean; grant?: NeteaseGrant }>();
 </script>
 
 <template>
@@ -12,7 +14,7 @@ defineProps<{ title: string }>();
     @touchmove.stop
     @touchend.stop
     @touchcancel.stop
-  >{{ title }}</h1>
+  >{{ title }}<VipUsageBadge :grant="grant" v-if="vip" class="ml-1.5" /></h1>
 </template>
 
 <style scoped>

@@ -46,7 +46,7 @@ describe('mobile launch intro', () => {
     scene.render(T_OUT);
     expect(text.join('')).toBe('听屿TINGYU MUSIC每一刻，都有节拍');
     expect(ctx.canvas.style.opacity).toBe('1');
-    expect(T_END).toBe(4.6);
+    expect(T_END).toBe(3);
     scene.render(T_END);
     expect(ctx.canvas.style.opacity).toBe('0');
   });

@@ -695,7 +695,7 @@ export const echoSystem = {
   },
 
   async getLaunchFlags({ consumeLaunch = false } = {}): Promise<AppLaunchFlags> {
-    const fallback = { openNowPlaying: false, pendingDeepLink: '', versionName, versionCode: 2 };
+    const fallback = { openNowPlaying: false, pendingDeepLink: '', versionName, versionCode: 9 };
     if (isDesktopRuntime()) {
       return tauriSystemBridge.getLaunchFlags().catch(() => fallback);
     }

@@ -90,7 +90,11 @@ async function axiosShim<T = any>(
     typeof configOrUrl === 'string' ? { ...(extraConfig || {}), url: configOrUrl } : { ...(configOrUrl || {}) };
 
   const method = (config.method || 'GET').toUpperCase();
-  const fullUrl = buildFullUrl(config.baseURL, config.url, config.params);
+  // Some older metadata routes default to HTTP. Do not transmit a signed-in
+  // account's session token in cleartext or follow redirects with it.
+  const url = buildFullUrl(config.baseURL, config.url, config.params);
+  const authenticated = /[?&](?:vip_)?token=[^&]+/i.test(url);
+  const fullUrl = authenticated ? url.replace(/^http:\/\//i, 'https://') : url;
   const headers = normalizeHeaders(config.headers);
   const { body, bodyEncoding, contentType } = serializeBody(config.data);
 
@@ -115,7 +119,7 @@ async function axiosShim<T = any>(
     connectTimeoutMs: Math.min(timeout, 12000),
     readTimeoutMs: timeout,
     callTimeoutMs,
-    followRedirects: config.maxRedirects !== 0,
+    followRedirects: !authenticated && config.maxRedirects !== 0,
   });
 
   const respHeaders: Record<string, any> = { ...nativeRes.headers };

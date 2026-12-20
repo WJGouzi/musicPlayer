@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { useRankList } from '@/composables/useSongList';
+import { useHomeCards, rankLocation } from '@/stores/homeCards';
+import { usePlayerStore } from '@/stores/player';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
@@ -7,7 +8,6 @@ import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconTrophy from '@iconify/icons-tabler/trophy';
 import iconRefresh from '@iconify/icons-tabler/refresh';
-import { chartDirectory } from '@/services/kugou/discoveryLists';
 import type { RankChartSummary } from '@/services/kugou/kugouEngine';
 import { useNetworkStore } from '@/stores/network';
 import { useI18n } from '@/i18n';
@@ -20,7 +20,11 @@ const network = useNetworkStore();
 const { t } = useI18n();
 const { largeTitleOpacity, compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 
-const charts = useRankList();
+const home = useHomeCards();
+const player = usePlayerStore();
+const charts = computed(() => home.remaining.map(chart => ({
+  ...chart, previewSongs: player.filterDislikedSongs(chart.previewSongs),
+})));
 const loading = ref(true);
 const loadError = ref(false);
 const activeZone = ref('全部');
@@ -54,26 +58,15 @@ const listCharts = computed(() =>
 
 function openRank(chart: RankChartSummary) {
   echoSystem.haptic('light');
-  void router.push({
-    path: `/rank/${chart.rankId}`,
-    query: {
-      name: chart.name,
-      cover: chart.coverUrl,
-      intro: chart.intro,
-      freq: chart.updateFrequency,
-    },
-  });
+  void router.push(rankLocation(chart));
 }
 
 async function loadRankings(force = false) {
   loading.value = !charts.value.length;
   loadError.value = false;
   try {
-    await chartDirectory(rows => {
-      charts.value = rows;
-      loading.value = false;
-      if (!zones.value.includes(activeZone.value)) activeZone.value = '全部';
-    }, force);
+    await home.load(force);
+    if (!zones.value.includes(activeZone.value)) activeZone.value = '全部';
     if (!charts.value.length) loadError.value = true;
   } catch {
     loadError.value = !charts.value.length;
@@ -129,7 +122,7 @@ watch(
           音乐排行榜
         </h1>
         <p class="text-[13px] text-[var(--text-secondary)] mt-1.5 m-0">
-          精选 {{ charts.length || 55 }} 个官方实时音乐榜单
+          共 {{ charts.length }} 个音乐榜单
         </p>
       </div>
 

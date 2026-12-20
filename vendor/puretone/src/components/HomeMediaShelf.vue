@@ -10,7 +10,7 @@ import { useI18n } from '@/i18n';
 import { FAVORITES_PER_PAGE, favoritePages, favoritesSwipe } from '@/utils/homeFavorites';
 
 const props = defineProps<{
-  kind: 'favorites' | 'stations' | 'new-songs' | 'rankings';
+  kind: 'favorites' | 'stations' | 'new-songs' | 'rankings' | 'playlists';
   title: string;
   items?: readonly T[];
   groups?: readonly (readonly T[])[];

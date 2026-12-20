@@ -1,5 +1,6 @@
+import { shuffleOrder } from '@/utils/shuffleOrder';
 import { defineStore } from 'pinia';
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, triggerRef, watch } from 'vue';
 import type { AudioQuality, CoverPalette, ParsedLyrics, PlayMode, SleepTimerMode, Song, SongClimaxRange, UnblockCandidate } from '@/types/music';
 import {
   echoPlayer,
@@ -18,6 +19,8 @@ import {
 } from '@/services/kugou/kugouEngine';
 import {
   clearCachedResolvedStream,
+  getCachedResolvedStream,
+  fmNativeStream,
   buildAudioCacheKey,
   extractAvailableQualities,
   extractQualityHashesFromPrivilege,
@@ -27,6 +30,7 @@ import {
   isLocalAudioUri,
   qualitiesUpTo,
   resolvePlayableStream,
+  type ResolvedStream,
 } from '@/services/playback/urlResolver';
 import {
   getSongEffectLabel,
@@ -34,18 +38,22 @@ import {
   type SongEffectId,
 } from '@/constants/songEffects';
 import { decidePlaybackRecovery, MAX_STREAM_RECOVERY_ATTEMPTS } from '@/services/playback/playbackRecovery';
-import { fetchLyricsForSong } from '@/services/playback/krcParser';
+import { autoAlignPlaybackLyrics, fetchLyricsForSong } from '@/services/playback/krcParser';
 import { DEFAULT_APPLE_PALETTE, extractPaletteFromCoverUrl, resolveAccentForeground } from '@/services/playback/coverPalette';
 import { getTrackKey } from '@/services/playback/trackUtils';
 import { createRankRefiner } from '@/services/playback/rankPlayability';
 import { PRELOAD_SIZE, REFILL_AT, PREPARE_CONCURRENCY, prepareStream, runPool, withDeadline } from '@/services/playback/streamPreparation';
-import { filterFreshFmSongs, getFmSongKeys, filterFmVersions, fmWorkKey } from '@/services/playback/fmRecommendations';
+import { filterFreshFmSongs, getFmSongKeys, filterFmVersions, fmWorkKeys } from '@/services/playback/fmRecommendations';
 import {
   visitPlayableSongs,
   setPlayability,
   filterUnplayableSongs,
   isShortSong,
 } from '@/services/playback/playability';
+import { addSignal, activeWorks, FM_FEEDBACK, FM_PROFILE_KEY, fmTags, listenPoints, playlistAffinity, readProfile, rememberWork, tasteScores, type FmProfile, type FmSession } from '@/services/playback/fmProfile';
+import { useMusicLists } from '@/stores/musicLists';
+import { mixFmSongs, POOL_LANES, type MixOptions } from '@/services/playback/fmMixer';
+import { availableFmSources, externalFmRequests, fmSourceAvailable } from '@/services/playback/fmDiscovery';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import {
   prependSongsToPlaylistSnapshot,
@@ -55,6 +63,9 @@ import {
 } from '@/services/playback/playlistSnapshotCache';
 import { useSettingsStore } from './settings';
 import { useStatsStore } from './stats';
+import { useVipHistoryStore } from './vipHistory';
+import { NETEASE_ID, neteaseAccount, type PlaybackCheck } from '@/services/playback/neteaseUsage';
+import { mergeFavorites, sameRecording } from '@/services/playback/neteaseFavorites';
 import { useUiStore } from './ui';
 import { useNetworkStore } from './network';
 import { useAccountsStore } from './accounts';
@@ -70,9 +81,10 @@ function isPreferredMode(mode: unknown): mode is PreferredMode {
 }
 export const QUEUE_TARGET = 24;
 const FM_CONFIG_KEY = 'player.fm.config.v1';
+const HIDDEN_NCM_KEY = 'player.hiddenNeteaseLikes.v1';
 const LOCAL_FAVORITES_KEY = 'local.favorites.v1';
 const DISLIKED_KEY = 'player.dislikes.v1';
-// 未登录时本机「喜欢」的云端歌曲（绕开登录），同时作为私人 FM 的相似推荐种子。
+// 本机收藏参与偏好评分，并在 FM 中排除同一作品。
 const FAVORITE_LEAD_KEY = 'player.favoriteLead.v1';
 const GUEST_LIKES_KEY = 'player.guestLikes.v1';
 // 保留旧存储键，升级后兼容原 hash 历史；现在记录整个 FM 的歌曲级推荐历史。
@@ -248,6 +260,9 @@ export const usePlayerStore = defineStore('player', () => {
     source: 'none',
   });
   const lyricsLoading = ref(false);
+  const switchingLyrics = ref(false);
+  let lyricRequest = 0;
+  let lyricNeteaseId = '';
 
   const dislikedKeys = ref<Set<string>>(new Set());
   const recentPlays = ref<Song[]>([]);
@@ -262,9 +277,9 @@ export const usePlayerStore = defineStore('player', () => {
     return out;
   });
   const favoriteHashes = ref<Set<string>>(new Set());
-  // 未登录（绕开登录）时本机喜欢的云端歌曲；用于红心展示 + 私人 FM 相似推荐种子。
+  // 本机收藏的云端歌曲。
   const guestFavoriteSongs = ref<Song[]>([]);
-  // 已推送过的相似推荐歌曲 hash；用于避免每次进入私人 FM 都重复推送同一批相似歌。
+  // 最近进入 FM 队列的录音标识，与实际收听的作品历史分开存储。
   const fmSimilarSeenKeys = ref<Set<string>>(new Set());
   // 私人 FM 推荐游标：上一响应 data.mark_list。服务端按游标推进推荐批次，
   // 不回传游标会反复返回同一批歌（表现为队列只有两首来回循环）。
@@ -277,9 +292,29 @@ export const usePlayerStore = defineStore('player', () => {
     return out;
   });
   // 网络探测失败不应让已收藏的歌消失。本地文件按文件身份保留。
-  const favoriteCandidates = computed(() =>
-    filterDislikedSongs([...filterFreshFmSongs(guestFavoriteSongs.value), ...localFavorites.value]).filter(song => !isShortSong(song)),
-  );
+  const hiddenNetease = ref(new Set<string>());
+  const neteaseLikes = computed(() => {
+    const account = neteaseAccount.value;
+    return account ? account.likes.filter(song => !hiddenNetease.value.has(account.uid + ':' + song.id)) : [];
+  });
+  const neteaseLikeIds = computed(() => new Set(neteaseLikes.value.map(s => s.id)));
+  const favoriteMerge = computed(() => {
+    const device = filterDislikedSongs([...filterFreshFmSongs(guestFavoriteSongs.value), ...localFavorites.value])
+      .filter(song => !isShortSong(song));
+    const remote = filterDislikedSongs(neteaseLikes.value).filter(song => !isShortSong(song));
+    const songs = mergeFavorites(device, remote);
+    const added = songs.length - device.length;
+    return { songs, added, duplicates: remote.length - added };
+  });
+  const favoriteCandidates = computed(() => favoriteMerge.value.songs);
+  const neteaseSummary = computed(() => {
+    const account = neteaseAccount.value;
+    if (!account) return null;
+    const { added, duplicates } = favoriteMerge.value;
+    const { state, checked, total } = account.progress || { state: 'checking', checked: 0, total: 0 };
+    const other = Math.max(0, total - added - duplicates);
+    return { state, checked, total, added, duplicates, other };
+  });
   // Only the view order changes. Keep the playback queue, FM seeds and saved likes intact.
   const favoriteRanks = shallowRef(new Map<string, number>());
   const deviceFavoriteSongs = computed(() => {
@@ -295,16 +330,7 @@ export const usePlayerStore = defineStore('player', () => {
   });
 
   function shuffleFavorites(previousLead = getLocalFavoriteKey(deviceFavoriteSongs.value[0])) {
-    const keys = favoriteCandidates.value.map(getLocalFavoriteKey);
-    const avoidLead = previousLead || keys[0];
-    for (let i = keys.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [keys[i], keys[j]] = [keys[j], keys[i]];
-    }
-    if (keys.length > 1 && keys[0] === avoidLead) {
-      const j = 1 + Math.floor(Math.random() * (keys.length - 1));
-      [keys[0], keys[j]] = [keys[j], keys[0]];
-    }
+    const keys = shuffleOrder(favoriteCandidates.value.map(getLocalFavoriteKey), previousLead);
     favoriteRanks.value = new Map(keys.map((key, i) => [key, i]));
   }
 
@@ -407,6 +433,29 @@ export const usePlayerStore = defineStore('player', () => {
   let lastLiveLyricSent = '';
   let lastDesktopLyricKey = '';
   let lastStatSampleAt = 0;
+  let lastStatPositionMs = 0;
+  let playStat = { seq: 0, counted: false, fallbackMs: 0 };
+
+  function beginPlaybackStats(seq: number, recovery = false) {
+    vipHistory.begin(seq, recovery);
+    if (seq === playStat.seq) return;
+    playStat = {
+      seq,
+      counted: recovery && playStat.counted,
+      fallbackMs: recovery ? playStat.fallbackMs : 0,
+    };
+    lastStatSampleAt = 0;
+    if (!recovery) listening = undefined;
+  }
+
+  function countPlayedSong(seq: number, playedMs = playStat.fallbackMs, songId?: string) {
+    const song = currentSong.value;
+    if (!song || (songId && song.id !== songId) || playStat.seq !== seq || playStat.counted) return;
+    if (!Number.isFinite(playedMs) || playedMs < 3000) return;
+    playStat.counted = true;
+    statsStore.recordSongPlay(song);
+    checkPlayingLyrics();
+  }
   let activeTrackCacheKey = '';
   let activeTrackIsUnblocked = false;
   let activeSongEffectUrl = '';
@@ -414,6 +463,7 @@ export const usePlayerStore = defineStore('player', () => {
   const upcomingTrackMeta = new Map<
     number,
     {
+      lyricNeteaseId?: string;
       sourceTag: string;
       quality: AudioQuality;
       availableQualities?: AudioQuality[];
@@ -450,6 +500,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   const settingsStore = useSettingsStore();
   const statsStore = useStatsStore();
+  const vipHistory = useVipHistoryStore();
   const accountsStore = useAccountsStore();
   const usesDeviceFavorites = computed(() =>
     isAndroidRuntime() || !accountsStore.isLoggedIn || accountsStore.sessionExpired,
@@ -459,6 +510,8 @@ export const usePlayerStore = defineStore('player', () => {
     if (currentIndex.value < 0 || currentIndex.value >= queue.value.length) return null;
     return queue.value[currentIndex.value] || null;
   });
+  const currentUsesVip = computed(() => Boolean(currentSong.value && vipHistory.confirmedSong === currentSong.value &&
+    activeSongEffectId.value === 'off'));
 
   // 同一帧的重复点击只处理一次。新歌显示后不必等音源解析完才能再点。
   watch(currentSong, (song) => {
@@ -491,6 +544,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (fmMode.value === 'radio') {
       return fmStation.value?.name || '风格电台';
     }
+    if (fmMode.value === 'normal' && fmPoolId.value === 0) return '口味 · 风格 · 探索';
     const modeName =
       fmMode.value === 'small' ? '小众 Radio' : fmMode.value === 'peak' ? '速览 Radio' : '红心 Radio';
     const poolName = fmPoolId.value === 1 ? '风格' : fmPoolId.value === 2 ? '探索' : '口味';
@@ -593,7 +647,8 @@ export const usePlayerStore = defineStore('player', () => {
     }), 4500));
     if (!active()) return;
     if (markList) fmMarkList = markList;
-    const batch = filterFmDiscoveries(songs).slice(0, QUEUE_TARGET + 4);
+    const batch = filterFmDiscoveries(songs).slice(0, QUEUE_TARGET + 4)
+      .map((song): Song => ({ ...song, fm: { lane: POOL_LANES[fmPoolId.value], source: 'kugou' } }));
     if (!batch.length) return;
 
     if (playMode.value === 'shuffle' && action === 'play') shuffleFmTail(batch, 0);
@@ -619,32 +674,125 @@ export const usePlayerStore = defineStore('player', () => {
     if (!feed.target && active()) await visitPlayableSongs(batch, active, publish);
   }
 
-  const excludedFmWorks = computed(() => new Set([
-    ...guestFavoriteSongs.value, ...localFavorites.value, ...recentPlays.value.slice(0, 100),
-  ].map(song => fmWorkKey(song.title)).filter(Boolean)));
-
-  function filterFmDiscoveries(list: Song[]): Song[] {
-    const blocked = [...guestFavoriteSongs.value, ...localFavorites.value, ...queue.value, ...recentPlays.value.slice(0, 100)];
-    const eligible = filterDislikedSongs(list).filter(song =>
-      !isShortSong(song) && !favoriteHashes.value.has(String(song.hash || '').trim().toLowerCase()));
-    return filterFmVersions(filterFreshFmSongs(eligible, blocked, fmSimilarSeenKeys.value), blocked);
+  const fmProfile = shallowRef(readProfile());
+  const musicLists = useMusicLists();
+  const playlistScores = computed(() => {
+    const uid = neteaseAccount.value?.uid;
+    if (!uid) return undefined;
+    const samples = filterDislikedSongs(musicLists.neteaseSamples)
+      .filter(s => !isShortSong(s) && !hiddenNetease.value.has(uid + ':' + s.id));
+    return playlistAffinity(samples, favoriteCandidates.value);
+  });
+  const fmSession: FmSession = [];
+  let fmQuickSkips: Song[] = [];
+  let fmAvoid: MixOptions = {};
+  let avoidRemaining = 0;
+  let listening: { song: Song; seconds: number; credited: number; started: boolean } | undefined;
+  let pendingIntent: { key: string; points: number } | undefined;
+  let profileTimer: ReturnType<typeof setTimeout> | undefined;
+  function saveProfile() {
+    if (profileTimer) return;
+    profileTimer = setTimeout(() => {
+      profileTimer = undefined;
+      void echoSystem.kvSetJson(FM_PROFILE_KEY, fmProfile.value).catch(() => {});
+    }, 300);
+  }
+  function signal(song: Song, points: number) {
+    addSignal(fmProfile.value, fmSession, song, points);
+    saveProfile();
+  }
+  function fmMixOptions(): MixOptions {
+    return {
+      personalized: Boolean(neteaseAccount.value),
+      scores: tasteScores(fmProfile.value, fmSession, favoriteCandidates.value, recentPlays.value, Date.now(), playlistScores.value),
+      ...(avoidRemaining > 0 ? fmAvoid : {}),
+    };
+  }
+  function sampleListening(seconds: number) {
+    const song = currentSong.value;
+    if (!song || isResolving.value || isBuffering.value) return;
+    if (listening?.song !== song) listening = { song, seconds: 0, credited: 0, started: false };
+    if (!listening.started) {
+      listening.started = true;
+      rememberWork(fmProfile.value, song);
+      triggerRef(fmProfile);
+      if (pendingIntent?.key === getTrackKey(song)) signal(song, pendingIntent.points);
+      pendingIntent = undefined;
+      if (isFmQueue() && avoidRemaining) avoidRemaining--;
+      saveProfile();
+    }
+    listening.seconds += seconds;
+    const points = listenPoints(listening.seconds, durationMs.value / 1000 || song.duration, false);
+    if (points > listening.credited) {
+      // Upgrade the 60% signal to 90%, never count both tiers in full.
+      signal(song, points - listening.credited);
+      listening.credited = points;
+    }
+    if (listening.seconds >= 15) fmQuickSkips = [];
+  }
+  function manualSkip() {
+    const song = currentSong.value;
+    if (!song || song !== listening?.song || !listening.started || isBuffering.value || isResolving.value) return;
+    const points = listenPoints(listening.seconds, durationMs.value / 1000 || song.duration, true);
+    listening = undefined;
+    if (points >= 0) return;
+    signal(song, points);
+    if (!isFmQueue() || fmMode.value !== 'normal' || fmPoolId.value !== 0) return;
+    fmQuickSkips = [...fmQuickSkips, song].slice(-3);
+    if (fmQuickSkips.length < 3) return;
+    const sameLane = song.fm?.lane && fmQuickSkips.every(s => s.fm?.lane === song.fm?.lane);
+    const tags = fmQuickSkips.map(fmTags);
+    const common = tags[0].filter(t => tags.every(group => group.includes(t)));
+    if (!sameLane && !common.length) return;
+    fmAvoid = { avoid: new Set(common), avoidLane: sameLane ? song.fm?.lane : undefined };
+    avoidRemaining = 6;
+    fmQuickSkips = [];
+    const target = queue.value;
+    const from = currentIndex.value + 1;
+    const tail = target.slice(from);
+    const choices = [...tail.filter(s => !s.queuedByUser), ...filterFmDiscoveries(fmReserve)];
+    const slots = tail.filter(s => !s.queuedByUser).length;
+    const selected = mixFmSongs(choices, target.slice(0, from), slots, fmMixOptions());
+    if (selected.length < slots) return;
+    // During a burst of skips the newly ranked top pick may still need a
+    // network lookup. Prefer the best ready recording for this one tap.
+    if (!tail[0]?.queuedByUser) {
+      const ready = selected.findIndex(s => {
+        const stream = getCachedResolvedStream(s, settingsStore.quality);
+        return stream?.url && stream.sourceTag !== '试听片段';
+      });
+      if (ready > 0) selected.unshift(...selected.splice(ready, 1));
+    }
+    const keep = new Set<Song>();
+    let cursor = 0;
+    for (let i = from; i < target.length && cursor < selected.length; i++) {
+      if (target[i].queuedByUser) continue;
+      const pick = selected[cursor++];
+      target[i] = pick;
+      keep.add(pick);
+      getFmSongKeys(pick).forEach(key => fmSimilarSeenKeys.value.add(key));
+    }
+    fmReserve = fmReserve.filter(s => !keep.has(s));
+    fmSimilarSeenKeys.value = new Set([...fmSimilarSeenKeys.value].slice(-2400));
+    scheduleFmHistorySave();
+    preparedWindow = [];
+    upcomingPreloadSeq++;
+    void persistQueue();
+    syncNativeContextAndCatalog(true);
   }
 
-  // A second, independent source for small or repeating FM pages. Never run
-  // this for a playlist, or blend unrelated songs into a style station.
-  async function supplementFm(active: () => boolean, publish: (song: Song) => void) {
-    const liked = guestFavoriteSongs.value.filter(song => Number(song.mixSongId) > 0);
-    shuffleFmTail(liked, 0);
-    const seeds = [currentSong.value, ...liked, ...queue.value.slice(-4), ...recentPlays.value.slice(0, 10)];
-    const ids = [...new Set(seeds.map(song => Number(song?.mixSongId)).filter(id => id > 0))].slice(0, 4);
-    await Promise.allSettled(ids.map(async id => {
-      const group = await withDeadline(kugouApi.getRelatedSongs(id, 1, 30), 4000);
-      if (!active()) return;
-      const candidates = filterUnplayableSongs(filterFmDiscoveries(group));
-      shuffleFmTail(candidates, 0);
-      // Avoid a single related-song response taking over the whole station.
-      candidates.slice(0, ids.length > 1 ? 8 : QUEUE_TARGET).forEach(publish);
-    }));
+  const excludedFmWorks = computed(() => new Set([
+    ...[...guestFavoriteSongs.value, ...localFavorites.value, ...neteaseLikes.value, ...recentPlays.value.slice(0, 100)].flatMap(fmWorkKeys),
+    ...activeWorks(fmProfile.value).flatMap(x => x.keys),
+    ...[...dislikedKeys.value].filter(k => k.startsWith('fmwork:')).map(k => k.slice(7)),
+  ]));
+
+  function filterFmDiscoveries(list: Song[]): Song[] {
+    const blocked = [...guestFavoriteSongs.value, ...localFavorites.value, ...neteaseLikes.value, ...queue.value, ...recentPlays.value.slice(0, 100)];
+    const eligible = filterDislikedSongs(list).filter(song =>
+      !isShortSong(song) && !favoriteHashes.value.has(String(song.hash || '').trim().toLowerCase()) &&
+      !fmWorkKeys(song).some(key => excludedFmWorks.value.has(key)));
+    return filterFmVersions(filterFreshFmSongs(eligible, blocked, fmSimilarSeenKeys.value), blocked);
   }
 
   function persistFmSimilarSeen() {
@@ -656,8 +804,8 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function freshFmSongs(list: Song[], existing: Song[]) {
-    const blocked = [...existing, ...guestFavoriteSongs.value, ...localFavorites.value, ...recentPlays.value.slice(0, 100)];
-    return filterFmVersions(filterFreshFmSongs(list.filter(song => !isShortSong(song)), blocked), blocked);
+    const blocked = [...existing, ...guestFavoriteSongs.value, ...localFavorites.value, ...neteaseLikes.value, ...recentPlays.value.slice(0, 100)];
+    return filterFmVersions(filterFreshFmSongs(list.filter(song => !isShortSong(song) && !fmWorkKeys(song).some(key => excludedFmWorks.value.has(key))), blocked), blocked);
   }
 
   // All callers waiting at the end of the queue share the same probes. Wake
@@ -729,23 +877,26 @@ export const usePlayerStore = defineStore('player', () => {
     return ready;
   }
 
+  // Only the default personal station mixes pools. An explicitly selected station
+  // retains its own catalogue, cursor and order.
+  let fmReserve: Song[] = [];
+  let fmRound = Math.floor(Math.random() * 600);
+  const extraCursors = new Map<PersonalFmPoolId, string>();
+
   async function fetchFmBatchResilient(batch: FmFeed, start?: (song: Song) => void) {
-    const active = () => batch.active() && (!batch.target || batch.target.length - currentIndex.value - 1 < QUEUE_TARGET);
-    let published = false;
-    let supplement: Promise<void> | undefined;
-    function startSupplement() {
-      if (supplement || !batch.target || !active() || fmMode.value === 'radio') return;
-      supplement = supplementFm(active, publish).catch(() => {});
-    }
+    const mixed = fmMode.value === 'normal' && fmPoolId.value === 0;
+    const free = () => batch.target ? QUEUE_TARGET - (batch.target.length - currentIndex.value - 1) : QUEUE_TARGET + 1;
+    const active = () => batch.active() && free() > 0;
     const works = new Set<string>();
+    const backlog: Song[] = [];
+    const pending = new Set<string>();
     const publish = (song: Song) => {
-      // Likes, dislikes and native queue updates can arrive during a probe.
       if (!active() || isSongDisliked(song) || isSongFavorite(song) || (batch.target && isInQueue(song))) return;
       const keys = getFmSongKeys(song);
-      const work = fmWorkKey(song.title);
+      const aliases = fmWorkKeys(song);
       if (keys.some(key => fmSimilarSeenKeys.value.has(key)) ||
-          (work && (works.has(work) || excludedFmWorks.value.has(work)))) return;
-      if (work) works.add(work);
+          aliases.some(key => works.has(key) || excludedFmWorks.value.has(key))) return;
+      aliases.forEach(key => works.add(key));
       if (!batch.target && start) {
         start(song);
         batch.attach(queue.value);
@@ -757,61 +908,94 @@ export const usePlayerStore = defineStore('player', () => {
         syncNativeContextAndCatalog();
         void persistQueue();
       } else return;
-      published = true;
       keys.forEach(key => fmSimilarSeenKeys.value.add(key));
       if (fmSimilarSeenKeys.value.size > 2400) {
         fmSimilarSeenKeys.value = new Set([...fmSimilarSeenKeys.value].slice(-2400));
       }
       scheduleFmHistorySave();
       batch.notify();
-      startSupplement();
     };
+    const offer = (song: Song) => {
+      if (!active()) return;
+      if (!batch.target || !mixed) return publish(song);
+      const id = getTrackKey(song);
+      if (pending.has(id)) return;
+      pending.add(id);
+      backlog.push(song);
+      // Keep a skip available even when a second provider is slow.
+      if (free() === QUEUE_TARGET && backlog.length === 1 && (fmWaitingNext.value ||
+          song.artist !== currentSong.value?.artist || !start)) flush(1);
+    };
+    function flush(limit = free()) {
+      if (limit <= 0 || !active() || !batch.target || !backlog.length) return;
+      const playable = filterUnplayableSongs(filterFmDiscoveries(backlog));
+      const picks = mixFmSongs(playable, batch.target, Math.min(limit, free()), fmMixOptions());
+      for (const song of picks) publish(song);
+      const selected = new Set(picks);
+      backlog.splice(0, backlog.length, ...playable.filter(s => !selected.has(s)));
+    }
+    const extraPage = async (pool: 1 | 2) => {
+      const markList = extraCursors.get(pool);
+      const result = await withDeadline(kugouApi.getPersonalFm({
+        mode: 'normal', songPoolId: pool, action: markList === undefined ? 'login' : 'play',
+        markList: markList || '', remainSongcnt: 0,
+        hash: markList === undefined ? undefined : currentSong.value?.hash,
+      }), 4000);
+      if (!active()) return;
+      extraCursors.set(pool, result.markList || markList || '');
+      const songs = filterUnplayableSongs(filterFmDiscoveries(result.songs))
+        .map((s): Song => ({ ...s, fm: { lane: POOL_LANES[pool], source: 'kugou' } }));
+      if (!batch.target) await visitPlayableSongs(songs.slice(0, 6), active, offer);
+      else songs.slice(0, 26).forEach(offer);
+    };
+    let early: ReturnType<typeof setTimeout> | undefined;
+    let fallback: ReturnType<typeof setTimeout> | undefined;
     try {
-      startSupplement();
-      for (let attempt = 0; attempt < 3 && active() && !published; attempt += 1) {
-        try {
-          await fetchFmBatch(start && !attempt ? 'login' : 'play', batch, active, publish);
-        } catch {
-          if (!active()) return;
-        }
-        if (!published && !start && active() && attempt < 2) {
-          await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
-        }
+      if (batch.target && mixed) {
+        filterFmDiscoveries(fmReserve.filter(s => fmSourceAvailable(s.fm?.source))).forEach(offer);
+        fmReserve = [];
       }
-      // The provider sometimes omits or reuses mark_list even when the next
-      // response contains new songs. Stop on lack of actual progress instead.
-      let stalled = 0;
-      for (let page = 1; published && active() && page < 10 && stalled < 2; page++) {
-        const size = batch.target?.length;
-        try {
-          await fetchFmBatch('play', batch, active, publish);
-        } catch {
-          if (!active()) break;
-        }
-        stalled = size === batch.target?.length ? stalled + 1 : 0;
+      if (start) {
+        try { await fetchFmBatch('login', batch, active, offer); } catch { /* try another pool */ }
+        if (!active()) return;
       }
-      // The default pool can keep returning the same handful of songs for
-      // guests. Use a separate exploration cursor without changing FM settings.
-      if (active() && batch.target && stalled >= 2 && fmMode.value === 'normal' && fmPoolId.value === 0) {
-        let markList = '';
-        for (let page = 0; page < 4 && active(); page++) {
-          const size = batch.target.length;
-          try {
-            const result = await withDeadline(kugouApi.getPersonalFm({
-              mode: 'normal', songPoolId: 2, action: page ? 'play' : 'login',
-              markList, remainSongcnt: 0, hash: page ? currentSong.value?.hash : undefined,
-            }), 4500);
-            if (!active()) break;
-            markList = result.markList;
-            filterUnplayableSongs(filterFmDiscoveries(result.songs)).forEach(publish);
-          } catch {
-            break;
+      let stagnant = 0;
+      for (let page = 0; page < 10 && active() && stagnant < 2; page++) {
+        const size = pending.size + works.size;
+        const jobs: Promise<unknown>[] = [];
+        if (!mixed || backlog.length < free() * 2) jobs.push(fetchFmBatch('play', batch, active, offer));
+        if (mixed && page < 4) {
+          if (page === 0 || backlog.length < free()) {
+            jobs.push(extraPage(1), extraPage(2));
           }
-          if (batch.target.length === size) break;
+          if (page === 0 && backlog.length < 50) {
+            const seeds = [...(batch.target || []).slice(-8), ...backlog].filter(s => s.fm?.source === 'kugou');
+            jobs.push(...externalFmRequests(fmRound++, seeds, fmMixOptions().scores!, songs => {
+              if (!active()) return;
+              const group = filterUnplayableSongs(filterFmDiscoveries(songs));
+              shuffleFmTail(group, 0);
+              if (!batch.target) return visitPlayableSongs(group.slice(0, 4), active, offer);
+              group.slice(0, 16).forEach(offer);
+            }));
+          }
+          // Do not wait for a missing provider before extending the ready window.
+          early = setTimeout(() => flush(Math.max(0, free() - (QUEUE_TARGET - PRELOAD_SIZE))), 95);
+          fallback = setTimeout(() => flush(), availableFmSources().length ? 2400 : 780);
         }
+        await Promise.allSettled(jobs);
+        clearTimeout(early);
+        clearTimeout(fallback);
+        if (!active()) break;
+        if (pending.size + works.size === size) stagnant++;
+        else stagnant = 0;
+        if (mixed && (backlog.length >= free() || page > 0 || !jobs.length)) flush();
+        else if (mixed) flush(Math.max(0, free() - (QUEUE_TARGET - PRELOAD_SIZE)));
       }
-      if (active()) await supplement;
+      flush();
     } finally {
+      clearTimeout(early);
+      clearTimeout(fallback);
+      if (mixed && batch.active() && batch.target) fmReserve = backlog.slice(0, 100);
       batch.finish();
       if (feed === batch) feed = null;
     }
@@ -848,7 +1032,10 @@ export const usePlayerStore = defineStore('player', () => {
       albumId: song.albumId || '',
       mixSongId: song.mixSongId || 0,
       resolvedUrl: song.resolvedUrl || '',
+      originalTitle: song.originalTitle,
+      fmLane: song.fm?.lane,
       queuedByUser: song.queuedByUser,
+      ...(song.fm ? fmNativeStream(song, settingsStore.quality, settingsStore.audioSourcePriority) : {}),
     };
   }
 
@@ -856,6 +1043,8 @@ export const usePlayerStore = defineStore('player', () => {
     const cleaned = cleanSongTitleAndArtist(raw.title || '未知歌曲', raw.artist || '未知歌手');
     return {
       id: raw.id || raw.hash,
+      originalTitle: raw.originalTitle,
+      fm: { source: 'kugou', lane: raw.fmLane === 'style' || raw.fmLane === 'explore' ? raw.fmLane : 'taste' },
       hash: raw.hash || '',
       hash320: raw.hash320 || undefined,
       hashFlac: raw.hashFlac || undefined,
@@ -921,7 +1110,11 @@ export const usePlayerStore = defineStore('player', () => {
       const win = buildCenteredNativeCatalogWindow(queue.value, currentIndex.value, 1200);
       nativeCatalogOffset = win.startOffset;
       const catalog = win.tracks.map(songToNativeCatalogTrack);
-      void echoPlayer.syncFullQueueCatalog(catalog, win.mappedIndex, isFmQueue() ? [...excludedFmWorks.value] : undefined);
+      const exclusions = isFmQueue() ? [
+        ...excludedFmWorks.value,
+        ...[...dislikedKeys.value, ...fmSimilarSeenKeys.value].map(k => 'record:' + k),
+      ] : undefined;
+      void echoPlayer.syncFullQueueCatalog(catalog, win.mappedIndex, exclusions);
     };
     if (nativeCatalogSyncTimer !== null) {
       clearTimeout(nativeCatalogSyncTimer);
@@ -960,6 +1153,7 @@ export const usePlayerStore = defineStore('player', () => {
 
       if (snap.trackSeq > trackSeq) {
         trackSeq = snap.trackSeq;
+        beginPlaybackStats(trackSeq, snap.isRecovery && snap.currentSongId === currentSong.value?.id);
         let matchedIdx = -1;
         if (snap.currentSongId) {
           matchedIdx = queue.value.findIndex((s) => s.id === snap.currentSongId);
@@ -991,7 +1185,7 @@ export const usePlayerStore = defineStore('player', () => {
           void refreshCoverPalette(song.coverUrl);
           void loadLyrics(song);
           pushRecent(song);
-          statsStore.recordSongPlay(song);
+          countPlayedSong(trackSeq, snap.playedMs, snap.currentSongId);
           void persistQueue();
           void echoPlayer.setFavoriteState(isCurrentFavorite.value);
         }
@@ -1002,6 +1196,7 @@ export const usePlayerStore = defineStore('player', () => {
         return;
       }
 
+      countPlayedSong(trackSeq, snap.playedMs, snap.currentSongId);
       isPlaying.value = snap.isPlaying;
       isBuffering.value = snap.isBuffering;
       if (snap.currentTimeMs > 0) {
@@ -1020,6 +1215,10 @@ export const usePlayerStore = defineStore('player', () => {
 
   function isSongFavorite(song?: Partial<Song> | null): boolean {
     if (!song) return false;
+    if (song.id && neteaseLikeIds.value.has(song.id)) return true;
+    if (song.sourcePluginId === NETEASE_ID && song.id) {
+      return guestFavoriteSongs.value.some(item => sameRecording(song as Song, item));
+    }
     if (isLocalTrackSong(song)) {
       const lk = getLocalFavoriteKey(song);
       return Boolean(lk && localFavoriteKeys.value.has(lk));
@@ -1380,19 +1579,24 @@ export const usePlayerStore = defineStore('player', () => {
       title: cleaned.title,
       artist: cleaned.artist,
     };
-    const filtered = recentPlays.value.filter((s) => s.id !== clean.id && s.hash !== clean.hash);
+    const filtered = recentPlays.value.filter(s => !isSameSongRef(s, clean));
     recentPlays.value = [clean, ...filtered].slice(0, 120);
     void echoSystem.kvSetJson(RECENT_KEY, recentPlays.value);
   }
 
   function clearRecentPlays() {
     recentPlays.value = [];
+    fmProfile.value = readProfile();
+    fmSession.length = 0;
+    saveProfile();
     void echoSystem.kvSetJson(RECENT_KEY, []);
   }
 
   function syncLiveLyricLine(posMs: number) {
     if (!isPlaying.value) return;
     if (!settingsStore.showLockScreenLyrics && !settingsStore.desktopLyricsEnabled) return;
+    const song = currentSong.value;
+    if (song) posMs += settingsStore.getLyricOffset(song.hash?.toLowerCase() || song.id);
     const lines = lyrics.value.lines;
     if (!lines.length) {
       if (lastLiveLyricSent !== '') {
@@ -1680,95 +1884,83 @@ export const usePlayerStore = defineStore('player', () => {
       const valid = () => active() && target[qIdx] === nextSong;
       if (!valid() || !nextSong || isShortSong(nextSong)) return;
       try {
-        let upUrl = '';
-        let upHeaders: Record<string, string> | undefined;
-        let upCacheKey: string | undefined;
-        let upVariantId = '';
-        let upAudioTrackIndex = -1;
-        let upSourceTag = '';
-        let upQuality: AudioQuality = settingsStore.quality;
-        let upAvail: AudioQuality[] | undefined;
-        let upCapReason: string | undefined;
-        let upEffectId: SongEffectId = 'off';
-        let upEffectLabel = '';
-        let upEffectFallback = false;
+        let effectId: SongEffectId = 'off';
+        let effectLabel = '';
+        let effectFallback = false;
+        let audioTrackIndex = -1;
+        let prepared: ResolvedStream | undefined;
+        const stage = async (stream: ResolvedStream) => {
+          if (!valid()) return false;
+          if (prepared === stream) return true;
+          prepared = stream;
+          upcomingTrackMeta.set(qIdx, {
+            lyricNeteaseId: stream.sourcePlatform === 'netease' ? stream.externalId : undefined,
+            sourceTag: stream.sourceTag,
+            quality: stream.quality,
+            availableQualities: stream.availableQualities,
+            qualityCapReason: stream.qualityCapReason,
+            effectId, effectLabel, effectFallback,
+            effectUrl: effectId !== 'off' ? stream.url : '',
+          });
+          const track: UpcomingNativeTrack = {
+            vipCheck: !stream.isUnblocked || stream.vipCheck?.version === 'netease' ? stream.vipCheck : undefined,
+            mediaId: `pt_${expectedSeq}_${qIdx}_${nextSong.id}`,
+            queueIndex: toNativeCatalogIndex(qIdx),
+            url: stream.url,
+            headers: stream.headers,
+            metadata: {
+              title: nextSong.title,
+              artist: nextSong.artist,
+              album: nextSong.album,
+              coverUrl: nextSong.coverUrl,
+              durationMs: (nextSong.duration || 0) * 1000,
+            },
+            cacheKey: effectId === 'off'
+              ? stream.cacheKey ?? buildAudioCacheKey(nextSong, stream.quality, stream.sourceTag, stream.isUnblocked)
+              : undefined,
+            variantId: effectId !== 'off' ? effectId : undefined,
+            audioTrackIndex: effectId !== 'off' ? audioTrackIndex : undefined,
+            resolvedAtMs: Date.now(),
+            songId: nextSong.id,
+            hash: nextSong.hash || '',
+            albumId: nextSong.albumId || '',
+            mixSongId: nextSong.mixSongId || 0,
+          };
+          resolvedTracks[slot] = track;
+          if (slot === 0) {
+            pushedInitialCount = 1;
+            await echoPlayer.syncUpcomingTracks([track], expectedSeq);
+          }
+          return valid();
+        };
 
         if (desiredEffect !== 'off' && nextSong.hash && !isDirectAudioUri(nextSong.resolvedUrl)) {
           const fx = await withDeadline(kugouApi.resolveSongEffectUrl(nextSong, desiredEffect), 3000).catch(() => null);
           if (!valid()) return;
           if (fx?.url) {
-            upUrl = fx.url;
-            upVariantId = desiredEffect;
-            upAudioTrackIndex = fx.audioTrackIndex;
-            upSourceTag = `歌曲音效 · ${fx.label}`;
-            upEffectId = desiredEffect;
-            upEffectLabel = fx.label;
-          } else {
-            upEffectFallback = true;
-          }
-        }
-
-        if (!upUrl) {
-          const resolved = await prepareStream(nextSong, settingsStore.quality, {
-            enableUnblock: pluginRuntime.hasAudioResolvers(),
-            bypassCache: Boolean(options?.bypassCache),
-            sourcePriority: settingsStore.audioSourcePriority,
-          });
-          if (!valid()) return;
-          if (!resolved.url || resolved.sourceTag === '试听片段') {
-            if (isFmQueue() && !nextSong.queuedByUser) {
-              setPlayability(nextSong, false);
-              unavailable.add(nextSong);
-            }
+            effectId = desiredEffect;
+            audioTrackIndex = fx.audioTrackIndex;
+            effectLabel = fx.label;
+            await stage({ url: fx.url, quality: settingsStore.quality, isUnblocked: false, sourceTag: `歌曲音效 · ${fx.label}` });
             return;
           }
-          upUrl = resolved.url;
-          upHeaders = resolved.headers;
-          upSourceTag = resolved.sourceTag;
-          upQuality = resolved.quality;
-          upAvail = resolved.availableQualities;
-          upCapReason = resolved.qualityCapReason;
-          upCacheKey =
-            resolved.cacheKey ?? buildAudioCacheKey(nextSong, resolved.quality, resolved.sourceTag, resolved.isUnblocked);
+          effectFallback = true;
         }
 
-        upcomingTrackMeta.set(qIdx, {
-          sourceTag: upSourceTag,
-          quality: upQuality,
-          availableQualities: upAvail,
-          qualityCapReason: upCapReason,
-          effectId: upEffectId,
-          effectLabel: upEffectLabel,
-          effectUrl: upEffectId !== 'off' ? upUrl : '',
-          effectFallback: upEffectFallback,
-        });
-
-        resolvedTracks[slot] = {
-          mediaId: `pt_${expectedSeq}_${qIdx}_${nextSong.id}`,
-          queueIndex: toNativeCatalogIndex(qIdx),
-          url: upUrl,
-          headers: upHeaders,
-          metadata: {
-            title: nextSong.title,
-            artist: nextSong.artist,
-            album: nextSong.album,
-            coverUrl: nextSong.coverUrl,
-            durationMs: (nextSong.duration || 0) * 1000,
-          },
-          cacheKey: upCacheKey,
-          variantId: upVariantId || undefined,
-          audioTrackIndex: upVariantId ? upAudioTrackIndex : undefined,
-          resolvedAtMs: Date.now(),
-          songId: nextSong.id,
-          hash: nextSong.hash || '',
-          albumId: nextSong.albumId || '',
-          mixSongId: nextSong.mixSongId || 0,
-        };
-        // Make the true next track available immediately, even if another slot stalls.
-        if (slot === 0 && valid()) {
-          pushedInitialCount = 1;
-          await echoPlayer.syncUpcomingTracks([resolvedTracks[slot]!], expectedSeq);
+        const resolved = await prepareStream(nextSong, settingsStore.quality, {
+          enableUnblock: pluginRuntime.hasAudioResolvers(),
+          bypassCache: Boolean(options?.bypassCache),
+          sourcePriority: settingsStore.audioSourcePriority,
+        }, 1800, slot === 0 ? stage : undefined);
+        if (!valid()) return;
+        if (!resolved.url || resolved.sourceTag === '试听片段') {
+          if (isFmQueue() && !nextSong.queuedByUser) {
+            setPlayability(nextSong, false);
+            unavailable.add(nextSong);
+          }
+          return;
         }
+        await stage(resolved);
       } catch {
         // Failed or slow peers must not block the other workers.
       }
@@ -1783,6 +1975,7 @@ export const usePlayerStore = defineStore('player', () => {
       queueEdited();
       return;
     }
+    if (isFmQueue() && plannedSongs.some(s => s.fm || s.sourcePluginId)) syncNativeContextAndCatalog();
     const ready = resolvedTracks.filter((track): track is UpcomingNativeTrack => Boolean(track));
     if (ready.length > pushedInitialCount) await echoPlayer.syncUpcomingTracks(ready, expectedSeq);
     else if (!ready.length) await echoPlayer.clearNext();
@@ -1802,6 +1995,10 @@ export const usePlayerStore = defineStore('player', () => {
       void runUpcomingPrefetch(expectedSeq);
     }, delayMs);
   }
+
+  watch(() => settingsStore.audioSourcePriority, () => {
+    if (isFmQueue() && trackSeq > 0 && !isResolving.value) scheduleNextTrackPrefetch(trackSeq, 100);
+  });
 
   async function bindNativeListeners() {
     if (listenersBound) return;
@@ -1841,17 +2038,28 @@ export const usePlayerStore = defineStore('player', () => {
 
       if (ev.isPlaying) {
         isPlaying.value = true;
-        if (lastStatSampleAt > 0) {
-          const deltaSec = (wallNow - lastStatSampleAt) / 1000;
-          if (deltaSec > 0 && deltaSec <= 5) {
+        if (currentSong.value && ev.currentTimeMs > 0 && !isResolving.value && activeSongEffectId.value === 'off') {
+          void vipHistory.observe(ev.trackSeq, currentSong.value);
+        }
+        const sampling = !isResolving.value && !isBuffering.value;
+        if (sampling && lastStatSampleAt > 0 && ev.currentTimeMs > lastStatPositionMs) {
+          const deltaMs = wallNow - lastStatSampleAt;
+          if (deltaMs > 0 && deltaMs <= 5000) {
+            // Desktop/web players have no native clock. Only credit intervals with progress.
+            if (ev.playedMs === undefined) playStat.fallbackMs += deltaMs;
+            const deltaSec = deltaMs / 1000;
+            sampleListening(deltaSec);
             statsStore.addListeningDeltaSec(deltaSec);
           }
         }
-        lastStatSampleAt = wallNow;
+        if (!lastStatSampleAt) sampleListening(0);
+        lastStatSampleAt = sampling ? wallNow : 0;
+        lastStatPositionMs = ev.currentTimeMs;
         syncLiveLyricLine(ev.currentTimeMs);
       } else {
         lastStatSampleAt = 0;
       }
+      countPlayedSong(ev.trackSeq, ev.playedMs);
     });
 
     await echoPlayer.onStateChange((ev) => {
@@ -1862,6 +2070,7 @@ export const usePlayerStore = defineStore('player', () => {
       }
       isPlaying.value = ev.isPlaying;
       isBuffering.value = ev.isBuffering;
+      if (!ev.isPlaying || ev.isBuffering) lastStatSampleAt = 0;
       if (ev.isPlaying && !ev.isBuffering) silentStartSeq = -1;
       if (!ev.isPlaying) {
         audioEnergy.value = 0;
@@ -2121,13 +2330,13 @@ export const usePlayerStore = defineStore('player', () => {
       // ExoPlayer seamlessly advanced natively (screen-off or Bluetooth headset skip)
       trackSeq = Math.max(trackSeq, ev.trackSeq);
       const realIdx = fromNativeCatalogIndex(ev.queueIndex);
+      beginPlaybackStats(trackSeq, ev.isRecovery && realIdx === currentIndex.value);
       if (realIdx >= 0 && realIdx < queue.value.length) {
         currentIndex.value = realIdx;
       }
       setShuffleNextIndex(-1);
       lastLiveLyricSent = '';
       lastDesktopLyricKey = '';
-      lastStatSampleAt = 0;
       recoveryAttemptsForCurrentTrack = 0;
       recoveryInFlight = false;
       needsRecoveryResumeOnPlay = false;
@@ -2161,6 +2370,8 @@ export const usePlayerStore = defineStore('player', () => {
           lastOriginalSourceTag = advancedMeta.sourceTag;
         }
       } else {
+        sourceTag.value = '';
+        activeStreamQuality.value = null;
         activeSongEffectId.value = 'off';
         activeSongEffectLabel.value = '';
         activeSongEffectUrl = '';
@@ -2172,12 +2383,11 @@ export const usePlayerStore = defineStore('player', () => {
       if (song) {
         durationMs.value = (song.duration || 0) * 1000;
         void refreshCoverPalette(song.coverUrl);
-        void loadLyrics(song);
+        void loadLyrics(song, advancedMeta?.lyricNeteaseId);
         if (availableQualities.value.length === 0 && song.hash && !isDirectAudioUri(song.resolvedUrl)) {
           void refreshSongAvailableQualities(song, trackSeq);
         }
         pushRecent(song);
-        statsStore.recordSongPlay(song);
         void persistQueue();
         void echoPlayer.setFavoriteState(isCurrentFavorite.value);
       }
@@ -2202,6 +2412,11 @@ export const usePlayerStore = defineStore('player', () => {
         } else {
           // 切到后台/锁屏前立即落盘，避免被系统杀死后丢失播放模式/队列/进度
           void flushPersistQueueNow();
+          if (profileTimer) {
+            clearTimeout(profileTimer);
+            profileTimer = undefined;
+            void echoSystem.kvSetJson(FM_PROFILE_KEY, fmProfile.value).catch(() => {});
+          }
         }
       });
     }
@@ -2218,7 +2433,7 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   async function restorePlayer() {
-    const [savedRecent, savedQueue, savedFm, savedLocalFavs, savedDislikes, savedGuestLikes, savedFmSimilarSeen, savedMode, previousLead] = await Promise.all([
+    const [savedRecent, savedQueue, savedFm, savedLocalFavs, savedDislikes, savedGuestLikes, savedFmSimilarSeen, savedMode, previousLead, profile] = await Promise.all([
       echoSystem.kvGetJson<Song[]>(RECENT_KEY, []),
       echoSystem.kvGetJson<PersistedQueue>(QUEUE_KEY, { queue: [], currentIndex: -1, playMode: 'shuffle', positionMs: 0, source: '' }),
       echoSystem.kvGetJson<PersistedFmConfig | null>(FM_CONFIG_KEY, null),
@@ -2228,7 +2443,9 @@ export const usePlayerStore = defineStore('player', () => {
       echoSystem.kvGetJson<string[]>(FM_SIMILAR_SEEN_KEY, []),
       echoSystem.kvGetJson<unknown>(MODE_PREF_KEY, null),
       echoSystem.kvGetJson<string>(FAVORITE_LEAD_KEY, ''),
+      echoSystem.kvGetJson<FmProfile | null>(FM_PROFILE_KEY, null),
     ]);
+    fmProfile.value = readProfile(profile);
     if (Array.isArray(savedFmSimilarSeen)) {
       fmSimilarSeenKeys.value = new Set(savedFmSimilarSeen.filter((k) => typeof k === 'string' && k));
     }
@@ -2241,6 +2458,8 @@ export const usePlayerStore = defineStore('player', () => {
     if (Array.isArray(savedGuestLikes)) {
       guestFavoriteSongs.value = savedGuestLikes.filter((s) => Boolean(s && (s.hash || s.id)));
     }
+    const hidden = await echoSystem.kvGetJson<string[]>(HIDDEN_NCM_KEY, []).catch(() => []);
+    hiddenNetease.value = new Set(Array.isArray(hidden) ? hidden : []);
     shuffleFavorites(previousLead);
     if (savedFm && typeof savedFm === 'object') {
       if (savedFm.mode === 'normal' || savedFm.mode === 'small' || savedFm.mode === 'peak' || savedFm.mode === 'radio') {
@@ -2290,7 +2509,10 @@ export const usePlayerStore = defineStore('player', () => {
       // 清理旧版本保存的重复队列，但保留当前歌曲和续播位置。
       const current = currentSong.value;
       const before = filterFreshFmSongs(queue.value.slice(0, currentIndex.value), [current]);
-      const tail = filterDislikedSongs(queue.value.slice(currentIndex.value + 1));
+      // Pre-1.2 automatic picks have no provenance and may come from the versions endpoint.
+      const mixed = fmMode.value === 'normal' && fmPoolId.value === 0;
+      const tail = filterDislikedSongs(queue.value.slice(currentIndex.value + 1))
+        .filter(s => !mixed || s.queuedByUser || s.fm);
       const manual = tail.filter(s => s.queuedByUser);
       const fresh = new Set(freshFmSongs(tail.filter(s => !s.queuedByUser), [current, ...before, ...manual]));
       const after = tail.filter(s => s.queuedByUser || fresh.has(s));
@@ -2385,18 +2607,57 @@ export const usePlayerStore = defineStore('player', () => {
     palette.value = p;
   }
 
-  async function loadLyrics(song: Song) {
-    lyricsLoading.value = true;
-    lyrics.value = { lines: [], hasWordTiming: false, hasTranslation: false, source: 'none' };
-    const reqSeq = trackSeq;
+  let reviewedLyrics = 0;
+  function checkPlayingLyrics() {
+    const request = lyricRequest;
+    const song = currentSong.value;
+    const original = lyrics.value;
+    if (!song || !playStat.counted || reviewedLyrics === request || lyricsLoading.value ||
+        switchingLyrics.value || original.lines.length < 5) return;
+    const valid = () => request === lyricRequest && currentSong.value?.id === song.id &&
+      lyrics.value === original && !settingsStore.getLyricOffset(song.hash?.toLowerCase() || song.id);
+    if (!valid()) return;
+    reviewedLyrics = request;
+    void autoAlignPlaybackLyrics(song, original, lyricNeteaseId, valid).then(result => {
+      if (valid() && result !== original) lyrics.value = result;
+    }).catch(() => {});
+  }
+
+  async function loadLyrics(song: Song, neteaseId = '', alternate = false) {
+    const request = ++lyricRequest;
+    lyricNeteaseId = neteaseId || /^ncm_(\d+)$/.exec(song.id)?.[1] || '';
+    switchingLyrics.value = alternate;
+    if (alternate) reviewedLyrics = request;
+    lyricsLoading.value = !alternate;
+    if (!alternate) lyrics.value = { lines: [], hasWordTiming: false, hasTranslation: false, source: 'none' };
     try {
-      const parsed = await fetchLyricsForSong(song);
-      if (reqSeq === trackSeq) {
-        lyrics.value = parsed;
+      const parsed = await fetchLyricsForSong(song, { neteaseId: lyricNeteaseId, alternate });
+      if (request !== lyricRequest || currentSong.value?.id !== song.id) return;
+      if (alternate) {
+        const old = lyrics.value;
+        const unchanged = parsed.lines.length === old.lines.length && parsed.hasWordTiming === old.hasWordTiming &&
+          parsed.lines.every((l, i) => l.startMs === old.lines[i].startMs && l.text === old.lines[i].text);
+        if (!parsed.lines.length || unchanged) {
+          useUiStore().showToast('暂时没找到更合适的歌词');
+          return;
+        }
+        useUiStore().showToast('已切换歌词');
       }
+      lyrics.value = parsed;
+    } catch {
+      if (alternate && request === lyricRequest) useUiStore().showToast('歌词加载失败，请稍后重试');
     } finally {
-      if (reqSeq === trackSeq) lyricsLoading.value = false;
+      if (request === lyricRequest) {
+        lyricsLoading.value = false;
+        switchingLyrics.value = false;
+        checkPlayingLyrics();
+      }
     }
+  }
+
+  function changeLyrics() {
+    if (!currentSong.value || lyricsLoading.value || switchingLyrics.value) return;
+    return loadLyrics(currentSong.value, lyricNeteaseId, true);
   }
 
   async function refreshSongAvailableQualities(song: Song, expectedSeq: number) {
@@ -2414,6 +2675,8 @@ export const usePlayerStore = defineStore('player', () => {
   async function loadAndPlayCurrent(
     autoPlay = true,
     customStream?: {
+      lyricNeteaseId?: string;
+      vipCheck?: PlaybackCheck;
       url: string;
       sourceTag: string;
       headers?: Record<string, string>;
@@ -2451,6 +2714,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
 
     const seq = ++trackSeq;
+    beginPlaybackStats(seq, isRecovery);
     // Start replenishment even if the current URL or the native load takes a long time.
     if (isFmQueue() && !feed && playMode.value !== 'repeat-one' &&
         currentIndex.value + 1 < queue.value.length &&
@@ -2461,7 +2725,6 @@ export const usePlayerStore = defineStore('player', () => {
       });
     }
     silentStartSeq = resumeOptions?.silent ? seq : -1;
-    lastStatSampleAt = 0;
     needsRecoveryResumeOnPlay = false;
     playbackStalledReason.value = '';
     playAfterResolve.value = autoPlay;
@@ -2495,9 +2758,8 @@ export const usePlayerStore = defineStore('player', () => {
       void refreshCoverPalette(song.coverUrl);
       // [音画同步] 立即按新歌清空并加载歌词：标题、封面、歌词在同一切歌瞬间一起切换，
       // 绝不能出现「标题已是新歌、歌词/封面还停在上一首」的串号。
-      void loadLyrics(song);
+      void loadLyrics(song, customStream?.lyricNeteaseId);
       pushRecent(song);
-      statsStore.recordSongPlay(song);
       void persistQueue();
       void echoPlayer.setFavoriteState(isCurrentFavorite.value);
       void echoPlayer.setPlayModeState(nativeMode.value);
@@ -2516,6 +2778,7 @@ export const usePlayerStore = defineStore('player', () => {
       let resolvedQuality = resumeOptions?.overrideQuality || settingsStore.quality;
       let resolvedUnblocked = Boolean(customStream && /解灰|酷狗异版/i.test(customStream.sourceTag || ''));
       let cacheKey: string | undefined;
+      let vipCheck: PlaybackCheck | undefined = customStream?.vipCheck;
       let resolvedVariantId = '';
       let resolvedAudioTrackIndex = -1;
       let resolvedEffectId: SongEffectId = 'off';
@@ -2552,11 +2815,19 @@ export const usePlayerStore = defineStore('player', () => {
           sourcePriority: settingsStore.audioSourcePriority,
         });
         if (seq !== trackSeq) return false;
+        if (isFmQueue() && !song.queuedByUser && resolved.sourceTag === '试听片段') {
+          setPlayability(song, false);
+          throw new Error('私人 FM 已跳过试听片段');
+        }
         playUrl = resolved.url;
         tag = resolved.sourceTag;
+        if (resolved.sourcePlatform === 'netease' && resolved.externalId && resolved.externalId !== lyricNeteaseId) {
+          void loadLyrics(song, resolved.externalId);
+        }
         headers = resolved.headers;
         resolvedQuality = resolved.quality;
         resolvedUnblocked = resolved.isUnblocked;
+        if (!resolvedUnblocked || resolved.vipCheck?.version === 'netease') vipCheck = resolved.vipCheck;
         cacheKey = resolved.cacheKey;
         availableQualities.value = resolved.availableQualities ?? [];
         activeStreamQuality.value = resolved.quality;
@@ -2597,6 +2868,7 @@ export const usePlayerStore = defineStore('player', () => {
       // 不再对旧曲做交叉淡入，避免两首歌同时在响。
       const submittedPlay = playAfterResolve.value;
       await echoPlayer.load({
+        vipCheck,
         url: playUrl,
         headers,
         metadata: {
@@ -2776,6 +3048,9 @@ export const usePlayerStore = defineStore('player', () => {
     echoSystem.haptic('light');
     const requested = songs[Math.max(0, Math.min(startIndex, songs.length - 1))];
     const target = isShortSong(requested) || isSongDisliked(requested) ? eligible[0] : requested;
+    pendingIntent = options?.source === 'search' ? { key: getTrackKey(target), points: FM_FEEDBACK.search }
+      : mode !== 'fm' && !options?.fromHandoff && recentPlays.value.some(s => isSameSongRef(s, target))
+        ? { key: getTrackKey(target), points: FM_FEEDBACK.replay } : undefined;
     // Tapping the same recording in Favorites still changes the queue owner.
     // Replace staged FM tracks without restarting a playing stream.
     if (options?.source === 'favorites' && isSameSongRef(target, currentSong.value) && !options.startPositionMs) {
@@ -2952,6 +3227,11 @@ export const usePlayerStore = defineStore('player', () => {
     if (fmOpening.value && feed && !feed.target) cancelFmOpening();
     feed?.finish();
     const opSeq = ++fmSwitchSeq;
+    extraCursors.clear();
+    fmReserve = [];
+    fmSession.length = 0;
+    fmQuickSkips = [];
+    avoidRemaining = 0;
     if (override) {
       if (override.mode) fmMode.value = override.mode;
       if (override.poolId !== undefined) fmPoolId.value = override.poolId;
@@ -2988,6 +3268,21 @@ export const usePlayerStore = defineStore('player', () => {
   }
 
   function updateDeviceFavorites(song: Song, removing: boolean) {
+    const account = neteaseAccount.value;
+    if (account) {
+      const matches = account.likes.filter(item => sameRecording(song, item));
+      for (const item of matches) {
+        const id = account.uid + ':' + item.id;
+        if (removing) hiddenNetease.value.add(id);
+        else hiddenNetease.value.delete(id);
+      }
+      if (matches.length) void echoSystem.kvSetJson(HIDDEN_NCM_KEY, [...hiddenNetease.value]).catch(() => {});
+      if (matches.length && removing && song.sourcePluginId === NETEASE_ID &&
+          !guestFavoriteSongs.value.some(item => sameRecording(song, item))) {
+        syncCarBrowseCollections();
+        return;
+      }
+    }
     if (isLocalTrackSong(song)) {
       const key = getLocalFavoriteKey(song);
       localFavorites.value = removing
@@ -2997,7 +3292,8 @@ export const usePlayerStore = defineStore('player', () => {
     } else {
       const keys = new Set(getFmSongKeys(song));
       guestFavoriteSongs.value = removing
-        ? guestFavoriteSongs.value.filter(item => !getFmSongKeys(item).some(key => keys.has(key)))
+        ? guestFavoriteSongs.value.filter(item => song.sourcePluginId === NETEASE_ID
+          ? !sameRecording(song, item) : !getFmSongKeys(item).some(key => keys.has(key)))
         : [{ ...song, addedAt: Date.now() }, ...guestFavoriteSongs.value].slice(0, 500);
       void echoSystem.kvSetJson(GUEST_LIKES_KEY, guestFavoriteSongs.value).catch(() => {});
     }
@@ -3011,6 +3307,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!hasNext()) {
       // 取消尚未完成的旧歌加载。FM 补歌期间用户可能已切换队列。
       const seq = ++trackSeq;
+      beginPlaybackStats(seq);
       isResolving.value = false;
       isBuffering.value = false;
       clearResolvingSlowTimer();
@@ -3056,7 +3353,15 @@ export const usePlayerStore = defineStore('player', () => {
       upcomingPreloadSeq += 1;
       const fm = isFmQueue();
       const remaining = Math.max(0, queue.value.length - currentIndex.value - 1);
-      dislikedKeys.value = new Set([...dislikedKeys.value, ...getFmSongKeys(song), getTrackKey(song)]);
+      signal(song, FM_FEEDBACK.dislike);
+      dislikedKeys.value = new Set([...dislikedKeys.value, ...getFmSongKeys(song), getTrackKey(song),
+        ...fmWorkKeys(song).map(key => 'fmwork:' + key)]);
+      if (fm) {
+        for (let i = queue.value.length - 1; i > currentIndex.value; i--) {
+          const next = queue.value[i];
+          if (!next.queuedByUser && fmWorkKeys(next).some(key => dislikedKeys.value.has('fmwork:' + key))) queue.value.splice(i, 1);
+        }
+      }
       const advance = advanceAfterDislike();
       persistDislikes();
       if (isSongFavorite(song) && (usesDeviceFavorites.value || isLocalTrackSong(song))) {
@@ -3064,15 +3369,15 @@ export const usePlayerStore = defineStore('player', () => {
       } else {
         syncCarBrowseCollections();
       }
-      if (fm) {
+      if (fm && song.hash && (!song.fm || song.fm.source === 'kugou')) {
         // 反馈始终绑定点击时的歌曲，网络返回不参与切歌。
         void kugouApi.getPersonalFm({
           mode: fmMode.value === 'small' || fmMode.value === 'peak' ? fmMode.value : 'normal',
-          songPoolId: fmPoolId.value,
+          songPoolId: song.fm?.lane === 'explore' ? 2 : song.fm?.lane === 'style' ? 1 : fmPoolId.value,
           action: 'garbage',
           hash: song.hash,
           songid: song.mixSongId ? String(song.mixSongId) : undefined,
-          markList: fmMarkList,
+          markList: song.fm?.lane === 'explore' ? extraCursors.get(2) : song.fm?.lane === 'style' ? extraCursors.get(1) : fmMarkList,
           remainSongcnt: remaining,
         }).catch(() => {});
       }
@@ -3154,6 +3459,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!queue.value.length) return;
     const isAutoAdvance = Boolean(options?.autoAdvance);
     if (!isAutoAdvance) {
+      manualSkip();
       autoSkipStreak = 0;
       echoSystem.haptic('light');
     }
@@ -3185,10 +3491,12 @@ export const usePlayerStore = defineStore('player', () => {
     if (!queue.value.length) return;
     echoSystem.haptic('light');
     currentIndex.value = (currentIndex.value - 1 + queue.value.length) % queue.value.length;
+    if (currentSong.value) pendingIntent = { key: getTrackKey(currentSong.value), points: FM_FEEDBACK.replay };
     await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
 
   async function seek(positionMs: number, options?: { autoResume?: boolean }) {
+    lastStatSampleAt = 0;
     const knownDurMs = durationMs.value || (currentSong.value?.duration ? currentSong.value.duration * 1000 : 0);
     const clamped = Math.max(0, knownDurMs > 0 ? Math.min(knownDurMs, positionMs) : positionMs);
     pendingSeekTargetMs = clamped;
@@ -3228,7 +3536,7 @@ export const usePlayerStore = defineStore('player', () => {
     const selected = order[(idx + 1) % order.length];
     void rememberPlayMode(selected);
     playMode.value = selected;
-    if (isFmQueue() && playMode.value === 'shuffle') shuffleFmTail(queue.value, currentIndex.value + 1);
+    // FM already interleaves the pools and protects explicit upcoming picks.
     setShuffleNextIndex(-1);
     void echoPlayer.setRepeatOne(playMode.value === 'repeat-one');
     void flushPersistQueueNow();
@@ -3245,6 +3553,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
     autoSkipStreak = 0;
     setShuffleNextIndex(-1);
+    if (index < currentIndex.value) pendingIntent = { key: getTrackKey(song), points: FM_FEEDBACK.replay };
     currentIndex.value = index;
     await loadAndPlayCurrent(true, undefined, { manualCrossfade: true });
   }
@@ -3456,7 +3765,9 @@ export const usePlayerStore = defineStore('player', () => {
       const capQ = resolved.quality || '128';
       await loadAndPlayCurrent(true, {
         url: resolved.url,
+        lyricNeteaseId: candidate.sourcePlatform === 'netease' ? candidate.externalId : undefined,
         sourceTag: tag,
+        vipCheck: resolved.vipCheck,
         headers: resolved.headers,
         quality: capQ,
         availableQualities: qualitiesUpTo(capQ),
@@ -3552,9 +3863,10 @@ export const usePlayerStore = defineStore('player', () => {
     const ui = useUiStore();
     const accounts = useAccountsStore();
     const removing = isSongFavorite(song);
-    if (!removing && isSongDisliked(song)) {
+    if (!removing && (isSongDisliked(song) || fmWorkKeys(song).some(key => dislikedKeys.value.has('fmwork:' + key)))) {
       const keys = new Set(getFmSongKeys(song));
       keys.add(getTrackKey(song));
+      fmWorkKeys(song).forEach(key => keys.add('fmwork:' + key));
       dislikedKeys.value = new Set([...dislikedKeys.value].filter(key => !keys.has(key)));
       persistDislikes();
     }
@@ -3562,6 +3874,16 @@ export const usePlayerStore = defineStore('player', () => {
     if (isLocalTrackSong(song) || usesDeviceFavorites.value) {
       echoSystem.haptic(removing ? 'selection' : 'success');
       updateDeviceFavorites(song, removing);
+      if (!removing && isFmQueue()) {
+        const works = new Set(fmWorkKeys(song));
+        const target = queue.value;
+        const keep = target.filter((s, i) => i <= currentIndex.value || s.queuedByUser ||
+          !fmWorkKeys(s).some(key => works.has(key)));
+        if (keep.length !== target.length) {
+          target.splice(0, target.length, ...keep);
+          queueEdited();
+        } else syncNativeContextAndCatalog();
+      }
       return;
     }
 
@@ -3900,6 +4222,8 @@ export const usePlayerStore = defineStore('player', () => {
     activeFmPoolId,
     activeFmStationId,
     fmSummaryLabel,
+    currentUsesVip,
+    currentVipGrant: computed(() => vipHistory.activeGrant),
     isPlaying,
     playbackRequested,
     isBuffering,
@@ -3927,11 +4251,14 @@ export const usePlayerStore = defineStore('player', () => {
     climaxRange,
     lyrics,
     lyricsLoading,
+    switchingLyrics,
+    changeLyrics,
     recentPlays,
     visibleRecentPlays,
     localFavorites,
     guestFavoriteSongs,
     deviceFavoriteSongs,
+    neteaseSummary,
     shuffleFavorites,
     usesDeviceFavorites,
     localFavoriteKeys,

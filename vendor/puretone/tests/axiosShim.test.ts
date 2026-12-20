@@ -40,6 +40,14 @@ describe('Unified axiosShim routing all ESM & CJS requests to native OkHttp', ()
     expect(res.headers['ssa-code']).toBe('verify_01');
   });
 
+  it('never sends remembered session tokens via cleartext metadata endpoints', async () => {
+    mockNativeHttpRequest.mockResolvedValueOnce({ status: 200, headers: {}, body: '{}' });
+    await axiosShim({ baseURL: 'http://kmr.service.kugou.com', url: '/meta', params: { token: 'test' } });
+    expect(mockNativeHttpRequest).toHaveBeenLastCalledWith(expect.objectContaining({
+      url: 'https://kmr.service.kugou.com/meta?token=test', followRedirects: false,
+    }));
+  });
+
   it('uses extended 35s timeout for WeChat long-polling qrconnect endpoint', async () => {
     mockNativeHttpRequest.mockResolvedValueOnce({
       status: 200,

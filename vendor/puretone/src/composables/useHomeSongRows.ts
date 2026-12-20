@@ -11,7 +11,7 @@ export function useHomeSongRows(badge?: IconifyIcon, badgeColor = 'var(--accent)
     return {
       key: getTrackKey(song),
       title: song.title,
-      subtitle: song.artist || song.album || '',
+      subtitle: (song.sourcePluginId === 'melune-netease-cloud' ? '网易云 · ' : '') + (song.artist || song.album || ''),
       coverUrl: song.coverUrl,
       badge,
       badgeColor,

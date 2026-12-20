@@ -7,7 +7,7 @@ import { visualGroups, type WaveStyle } from '@/constants/musicVisuals';
 import { drawMusicFrame } from '@/utils/drawMusicFrame';
 import { MusicMotion } from '@/utils/musicMotion';
 
-const props = defineProps<{ variant: WaveStyle; preview?: boolean; obscured?: boolean }>();
+const props = defineProps<{ variant: WaveStyle; preview?: boolean; obscured?: boolean; standby?: boolean; artworkUrl?: string }>();
 const player = usePlayerStore();
 const canvas = ref<HTMLCanvasElement>();
 const pixels = props.preview ? 200 : 720;
@@ -48,14 +48,14 @@ function input(now: number): ArrayLike<number> {
 
 function render(now: number) {
   if (!context || document.hidden || props.obscured) return;
-  const running = !props.preview && props.variant !== 'moon' && player.isPlaying && !player.isBuffering;
+  const running = !props.standby && !props.preview && props.variant !== 'moon' && player.isPlaying && !player.isBuffering;
   frame = running ? requestAnimationFrame(render) : 0;
   // Follow every display tick. A 15ms threshold drops alternate frames on
   // 90 Hz screens. Sampling has its own independent cap and one request in flight.
   if (motion.matches && previous && now - previous < 32) return;
   const dt = previous ? Math.max(0, Math.min(.034, (now - previous) / 1000)) : 1 / 60;
   previous = now;
-  if (props.preview) {
+  if (props.preview || props.standby) {
     signal.step(still, 0, true);
     signal.kick = .3;
   } else if (running) {
@@ -74,7 +74,7 @@ function update() {
 function updateCover() {
   if (cover) cover.onload = null;
   cover = undefined;
-  const url = player.currentSong?.coverUrl;
+  const url = props.artworkUrl ?? player.currentSong?.coverUrl;
   if (props.preview || !url || !visualGroups[0].items.some(item => item.id === props.variant)) return;
   const image = new Image();
   image.decoding = 'async';
@@ -92,8 +92,8 @@ onMounted(() => {
   }
   update();
 });
-watch(() => [props.variant, !props.preview && player.currentSong?.coverUrl], updateCover);
-watch(() => [props.variant, props.obscured, !props.preview && player.isPlaying, !props.preview && player.isBuffering], update);
+watch(() => [props.variant, props.artworkUrl ?? player.currentSong?.coverUrl], () => { updateCover(); update(); });
+watch(() => [props.variant, props.obscured, props.standby, !props.preview && player.isPlaying, !props.preview && player.isBuffering], update);
 onUnmounted(() => {
   cancelAnimationFrame(frame);
   document.removeEventListener('visibilitychange', update);

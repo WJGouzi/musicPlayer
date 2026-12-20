@@ -4,6 +4,7 @@ let activeSwipeCloser: (() => void) | null = null;
 </script>
 
 <script setup lang="ts">
+import VipUsageBadge from './VipUsageBadge.vue';
 import { computed, onUnmounted, ref } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconDots from '@iconify/icons-tabler/dots';
@@ -25,6 +26,7 @@ const props = withDefaults(
     song: Song;
     index?: number;
     showCover?: boolean;
+    hideSource?: boolean;
     showIndex?: boolean;
     highlighted?: boolean;
     playlistContext?: PlaylistActionContext | null;
@@ -283,16 +285,20 @@ onUnmounted(() => {
       <div class="song-row-body flex-1 min-w-0 py-2.5 am-hairline-b flex items-center gap-2">
         <div class="flex-1 min-w-0">
           <div
-            class="text-[15.5px] font-medium truncate leading-snug tracking-[-0.01em]"
+            class="text-[15.5px] font-medium flex items-center gap-1.5 leading-snug tracking-[-0.01em]"
             :class="[
               isCurrent ? 'am-accent-text font-semibold' : 'text-[var(--text-primary)]',
               song.isGray ? 'opacity-55' : '',
             ]"
           >
-            {{ song.title }}
+            <span class="truncate">{{ song.title }}</span>
+            <VipUsageBadge :grant="player.currentVipGrant" v-if="isCurrent && player.currentUsesVip" />
           </div>
           <div class="flex items-center gap-1.5 mt-0.5 min-w-0">
             <span v-if="song.isGray" class="am-badge am-badge-gray">{{ t('song.unblockTag') }}</span>
+            <span v-if="!hideSource && song.sourcePluginId === 'melune-netease-cloud'" class="text-[11px] text-[var(--text-secondary)] shrink-0">
+              {{ song.fm?.collection?.startsWith('netease:daily-') ? '网易云日推' : '网易云' }} ·
+            </span>
             <span class="text-[12.5px] text-[var(--text-secondary)] truncate leading-tight">
               {{ song.artist }}
             </span>

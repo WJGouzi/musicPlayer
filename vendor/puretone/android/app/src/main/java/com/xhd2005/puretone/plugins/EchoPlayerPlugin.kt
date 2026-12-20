@@ -143,7 +143,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         )
     }
 
-    private fun parseHeaders(obj: JSObject?): Map<String, String> {
+    private fun parseHeaders(obj: JSONObject?): Map<String, String> {
         val map = mutableMapOf<String, String>()
         if (obj != null) {
             val keys = obj.keys()
@@ -231,6 +231,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                 hash = hash,
                 albumId = albumId,
                 mixSongId = mixSongId,
+                vipCheck = call.getObject("vipCheck"),
             )
             call.resolve()
         }
@@ -345,6 +346,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                         hash = hStr,
                         albumId = albId,
                         mixSongId = mixId,
+                        vipCheck = itemObj.optJSONObject("vipCheck"),
                     ),
                 )
             }
@@ -1041,6 +1043,12 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                         mixSongId = obj.optLong("mixSongId", 0L).coerceAtLeast(0L),
                         resolvedUrl = resolvedUrl,
                         queuedByUser = obj.optBoolean("queuedByUser", false),
+                        originalTitle = obj.optString("originalTitle", ""),
+                        fmLane = obj.optString("fmLane", ""),
+                        externalExpiresAt = obj.optLong("externalExpiresAt", 0L),
+                        externalVipCheck = obj.optJSONObject("externalVipCheck"),
+                        externalHeaders = parseHeaders(obj.optJSONObject("externalHeaders")),
+                        externalCacheKey = obj.optString("externalCacheKey", "").takeIf { it.isNotBlank() },
                     ),
                 )
             }
@@ -1087,6 +1095,8 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                     JSObject()
                         .put("id", t.id)
                         .put("hash", t.hash)
+                        .put("originalTitle", t.originalTitle)
+                        .put("fmLane", t.fmLane)
                         .put("hash320", t.hash320)
                         .put("hashFlac", t.hashFlac)
                         .put("hashHigh", t.hashHigh)
@@ -1207,6 +1217,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
             "timeUpdate",
             JSObject()
                 .put("currentTimeMs", currentTimeMs)
+                .put("playedMs", EchoPlaybackService.activeService?.playedMs() ?: 0L)
                 .put("durationMs", durationMs)
                 .put("isPlaying", isPlaying)
                 .put("envelope", envelope)
@@ -1246,11 +1257,12 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         notifyListeners("mediaCommand", data)
     }
 
-    override fun onNativeTrackAdvanced(queueIndex: Int, trackSeq: Int) {
+    override fun onNativeTrackAdvanced(queueIndex: Int, trackSeq: Int, isRecovery: Boolean) {
         MainActivity.ensureWebViewAwakeForPlayback()
         notifyListeners(
             "trackAutoAdvanced",
             JSObject()
+                .put("isRecovery", isRecovery)
                 .put("queueIndex", queueIndex)
                 .put("trackSeq", trackSeq),
         )

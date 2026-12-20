@@ -30,7 +30,7 @@ onMounted(() => {
   if (!ctx || document.hidden) return dismiss();
   const scene = createPulseScene(ctx);
   // Never leave an input-blocking layer behind if the WebView loses its rendering context.
-  timeout = window.setTimeout(dismiss, T_END * 1000 + 2400);
+  timeout = window.setTimeout(dismiss, T_END * 1000);
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('pagehide', dismiss);
   scene.resize();

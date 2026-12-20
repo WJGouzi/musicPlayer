@@ -10,6 +10,10 @@ import iconCheck from '@iconify/icons-tabler/check';
 import iconChevronDown from '@iconify/icons-tabler/chevron-down';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconCopy from '@iconify/icons-tabler/copy';
+import iconCrown from '@iconify/icons-tabler/crown';
+import iconNetease from '@iconify/icons-tabler/brand-netease-music';
+import iconUser from '@iconify/icons-tabler/user-circle';
+import iconLogin from '@iconify/icons-tabler/login';
 import iconDatabase from '@iconify/icons-tabler/database';
 import iconDeviceMobile from '@iconify/icons-tabler/device-mobile';
 import iconDownload from '@iconify/icons-tabler/download';
@@ -35,7 +39,6 @@ import {
   type AudioCacheLimitMb,
   type DesktopLyricsColorPreset,
   type DesktopLyricsStyle,
-  type LandscapeStageMode,
   type LiquidGlassPreset,
   type LyricFontSize,
   type LyricRenderMode,
@@ -44,6 +47,10 @@ import {
 } from '@/stores/settings';
 import { useStatsStore } from '@/stores/stats';
 import { usePluginsStore } from '@/stores/plugins';
+import { useAccountsStore } from '@/stores/accounts';
+import { useDailyVipStore } from '@/stores/dailyVip';
+import { neteaseAccount, NETEASE_ID } from '@/services/playback/neteaseUsage';
+import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import { useUiStore } from '@/stores/ui';
 import { useI18n } from '@/i18n';
 import {
@@ -64,6 +71,7 @@ import {
 import { extractVersionChangelog } from '@/utils/changelogParser';
 import changelogMd from '../../CHANGELOG.md?raw';
 import PureToneMark from './PureToneMark.vue';
+import ProfileContent from './ProfileContent.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import AudioSourcePriorityCard from './AudioSourcePriorityCard.vue';
 import ChangelogCardView from './ChangelogCardView.vue';
@@ -84,6 +92,40 @@ const plugins = usePluginsStore();
 const ui = useUiStore();
 const { t } = useI18n();
 
+const showAccountPanel = ref(false);
+const accounts = useAccountsStore();
+const dailyVip = useDailyVipStore();
+const accountHelp = ref<'kugou' | 'netease'>();
+const musicAccounts = computed(() => [
+  {
+    id: 'kugou' as const, name: '酷狗音乐', icon: iconCrown, tone: 'st-tone-blue',
+    connected: accounts.isLoggedIn && !dailyVip.sessionRejected,
+    help: '登录后可手动领 VIP，也可在每天首次打开听屿时自动领取。领取资格、可听歌曲和音质以酷狗账号权益为准。',
+  },
+  {
+    id: 'netease' as const, name: '网易云音乐', icon: iconNetease, tone: 'st-tone-rose',
+    connected: Boolean(neteaseAccount.value),
+    help: '同步喜欢的歌和收藏歌单，帮助私人 FM 推荐歌曲。听屿会识别已有的会员和限时畅听权益，保留你的音源顺序，无需看广告。',
+  },
+]);
+async function openMusicAccount(id: 'kugou' | 'netease') {
+  accountHelp.value = undefined;
+  if (id === 'kugou') {
+    if (!accounts.isLoggedIn || dailyVip.sessionRejected) ui.loginModalOpen = true;
+    else showAccountPanel.value = !showAccountPanel.value;
+  } else if (plugins.getInstalledPlugin(NETEASE_ID)) {
+    if (plugins.isPluginActive(NETEASE_ID)) {
+      await pluginRuntime.dispatchPluginAction(NETEASE_ID, 'switchTab', { value: 'connect' });
+    }
+    plugins.openPluginDetail(NETEASE_ID);
+  } else {
+    ui.showToast('请先在插件中心安装网易云音乐');
+    emit('switch-to-plugins');
+  }
+}
+watch(() => accounts.isLoggedIn && !dailyVip.sessionRejected, connected => {
+  if (!connected) showAccountPanel.value = false;
+});
 const showLyricsDisplayPanel = ref(false);
 const showSystemPermPanel = ref(false);
 const showBgDiagPanel = ref(false);
@@ -213,39 +255,6 @@ const lyricsSummaryBadge = computed(() => {
   return `${modeLabel} · ${sizeLabel}`;
 });
 
-const landscapeDefaultModeOptions = computed<Array<{ id: LandscapeStageMode; label: string }>>(() => {
-  const list: Array<{ id: LandscapeStageMode; label: string }> = [];
-  for (const stage of plugins.effectiveLandscapeStages) {
-    if (stage.id === 'studio' || stage.engine === 'landscape-studio') {
-      if (!list.some((o) => o.id === 'studio')) {
-        list.push({ id: 'studio', label: stage.shortLabel || stage.label || t('np.landscapeStudio') });
-      }
-    } else if (stage.id === 'mosaic' || stage.engine === 'folia-canvas-mosaic') {
-      if (!list.some((o) => o.id === 'mosaic')) {
-        list.push({ id: 'mosaic', label: stage.shortLabel || stage.label || t('np.landscapeMosaic') });
-      }
-    } else if (stage.id === 'coverflow' || stage.engine === 'coverflow-3d') {
-      if (!list.some((o) => o.id === 'coverflow')) {
-        list.push({ id: 'coverflow', label: stage.shortLabel || stage.label || t('np.landscapeCoverFlow') });
-      }
-    }
-  }
-  return list;
-});
-
-const effectiveLandscapeDefaultMode = computed<LandscapeStageMode>({
-  get: () => {
-    const allowed = landscapeDefaultModeOptions.value;
-    if (allowed.some((item) => item.id === settings.landscapeDefaultMode)) {
-      return settings.landscapeDefaultMode;
-    }
-    return allowed[0]?.id || 'studio';
-  },
-  set: (val) => {
-    settings.landscapeDefaultMode = val;
-  },
-});
-
 const mirrorOptions = computed<Array<{ id: UpdateMirrorMode; label: string }>>(() => [
   { id: 'auto', label: t('update.channelAuto') },
   { id: 'direct', label: t('update.channelDirect') },
@@ -337,6 +346,8 @@ watch(
     if (active) {
       void refreshDeviceStats();
     } else {
+      showAccountPanel.value = false;
+      accountHelp.value = undefined;
       showBackupPanel.value = false;
       showSystemPermPanel.value = false;
       showBgDiagPanel.value = false;
@@ -760,7 +771,7 @@ async function handleCopyDiagnostics() {
     </div>
   </section>
 
-  <!-- Group 2: 播放与歌词 (Audio Entry, Landscape Stage, Folded Lyrics Display & Floating Overlay) -->
+  <!-- Group 2: 播放与歌词 (Audio Entry, Folded Lyrics Display & Floating Overlay) -->
   <section class="space-y-2">
     <div class="st-group-head">
       <span class="st-group-dot st-tone-rose">
@@ -800,48 +811,6 @@ async function handleCopyDiagnostics() {
 
       <!-- Multi-Source Audio Priority Routing (Apple Grouped Inset) -->
       <AudioSourcePriorityCard variant="mobile" @open-plugins="emit('switch-to-plugins')" />
-
-      <!-- Default Landscape Stage Mode -->
-      <div
-        v-if="landscapeDefaultModeOptions.length > 0"
-        class="px-4 py-3 space-y-2.5"
-        data-landscape-default-mode-setting
-      >
-        <div class="flex items-center gap-2.5">
-          <span class="st-badge st-tone-indigo">
-            <Icon :icon="iconDeviceMobile" class="w-4 h-4" />
-          </span>
-          <span class="text-[14px] font-medium text-[var(--text-primary)] truncate">
-            {{ t('settings.landscapeDefaultMode') }}
-          </span>
-        </div>
-        <SegmentedControl v-model="effectiveLandscapeDefaultMode" :options="landscapeDefaultModeOptions" />
-      </div>
-      <button
-        v-else
-        type="button"
-        class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left am-tap bg-transparent border-0"
-        data-landscape-plugin-hint
-        @click="emit('switch-to-plugins')"
-      >
-        <div class="flex items-center gap-2.5 min-w-0">
-          <span class="st-badge st-tone-indigo">
-            <Icon :icon="iconDeviceMobile" class="w-4 h-4" />
-          </span>
-          <div class="min-w-0">
-            <div class="text-[14px] font-medium text-[var(--text-primary)] leading-snug">
-              {{ t('settings.landscapeDefaultMode') }}
-            </div>
-            <div class="text-[11px] text-[var(--text-secondary)] leading-snug truncate mt-0.5">
-              {{ t('settings.landscapeDecoupledHint') }}
-            </div>
-          </div>
-        </div>
-        <span class="text-[12px] font-semibold am-accent-text shrink-0 inline-flex items-center gap-0.5">
-          <span>{{ t('settings.enableAction') }}</span>
-          <Icon :icon="iconChevronRight" class="w-3.5 h-3.5" />
-        </span>
-      </button>
 
       <!-- Folded Lyrics Display & Style Summary Row -->
       <div data-lyrics-display-fold>
@@ -1298,6 +1267,44 @@ async function handleCopyDiagnostics() {
               class="w-full rounded-xl bg-[var(--bg-subtle)] p-2.5 text-[12px] text-[var(--text-primary)] border-0 outline-none resize-none"
             />
           </div>
+        </SmoothCollapse>
+      </div>
+    </div>
+  </section>
+
+  <section class="space-y-2" data-settings-account>
+    <div class="st-group-head">
+      <span class="st-group-dot st-tone-indigo"><Icon :icon="iconUser" class="w-3.5 h-3.5" /></span>
+      <span class="st-group-title">音乐账号</span>
+    </div>
+    <div class="st-card divide-y divide-[var(--hairline)]">
+      <div v-for="service in musicAccounts" :key="service.id" :data-account="service.id">
+        <div class="flex items-center">
+          <label :for="'account-' + service.id" class="h-14 flex items-center gap-2.5 pl-4 cursor-pointer">
+            <span class="st-badge" :class="service.tone"><Icon :icon="service.icon" class="w-4 h-4" /></span>
+            <span class="text-[14px] font-medium text-[var(--text-primary)]">{{ service.name }}</span>
+          </label>
+          <button type="button" class="w-10 h-11 grid place-items-center am-tap bg-transparent border-0"
+            :class="accountHelp === service.id ? 'am-accent-text' : 'text-[var(--text-tertiary)]'"
+            :aria-label="service.name + '登录用途'" :aria-expanded="accountHelp === service.id"
+            @click="accountHelp = accountHelp === service.id ? undefined : service.id">
+            <Icon :icon="iconInfoCircle" class="w-[15px] h-[15px]" />
+          </button>
+          <button type="button" :id="'account-' + service.id"
+            class="h-14 flex-1 pr-4 flex justify-end items-center gap-1.5 am-row-press border-0 bg-transparent text-[var(--text-tertiary)]"
+            :aria-label="(service.connected ? '管理' : '登录') + service.name"
+            :aria-expanded="service.id === 'kugou' && service.connected ? showAccountPanel : undefined"
+            @click="openMusicAccount(service.id)">
+            <Icon v-if="service.connected" :icon="iconCheck" class="w-4 h-4 am-accent-text" />
+            <Icon :icon="!service.connected ? iconLogin : service.id === 'kugou' ? iconChevronDown : iconChevronRight"
+              class="w-[17px] h-[17px] transition-transform" :class="{ 'rotate-180': service.id === 'kugou' && showAccountPanel }" />
+          </button>
+        </div>
+        <SmoothCollapse :open="accountHelp === service.id">
+          <p class="m-0 pb-3 pl-[54px] pr-4 text-[12px] leading-relaxed text-[var(--text-secondary)]">{{ service.help }}</p>
+        </SmoothCollapse>
+        <SmoothCollapse v-if="service.id === 'kugou'" :open="showAccountPanel">
+          <div class="space-y-2 px-2 pb-2"><ProfileContent account-only /></div>
         </SmoothCollapse>
       </div>
     </div>

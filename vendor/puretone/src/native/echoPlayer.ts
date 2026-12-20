@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { isDesktopRuntime } from '@/platform/runtime';
+import type { PlaybackCheck } from '@/services/playback/neteaseUsage';
 import { tauriPlayerBridge, type DesktopAudioOutputDevice } from '@/platform/tauriBridges';
 import {
   EQ_BAND_FREQUENCIES,
@@ -27,6 +28,9 @@ export interface VocalRemovalConfigPayload {
 }
 
 export interface PlayerStateSnapshot {
+  playedMs?: number;
+  vipCheck?: PlaybackCheck;
+  isRecovery?: boolean;
   isPlaying: boolean;
   isBuffering: boolean;
   currentTimeMs: number;
@@ -47,6 +51,8 @@ interface ResumePoint {
 }
 
 export interface PlayerTimeEvent {
+  /** Elapsed active playback of this track, independent of seeks and speed. */
+  playedMs?: number;
   currentTimeMs: number;
   durationMs: number;
   isPlaying: boolean;
@@ -87,6 +93,7 @@ export interface MediaCommandEvent {
 }
 
 export interface TrackAutoAdvancedEvent {
+  isRecovery?: boolean;
   queueIndex: number;
   trackSeq: number;
 }
@@ -107,6 +114,7 @@ export interface PlaybackRecoveryEvent {
 }
 
 export interface UpcomingNativeTrack {
+  vipCheck?: PlaybackCheck;
   mediaId?: string;
   queueIndex: number;
   url: string;
@@ -137,6 +145,12 @@ export interface NativePlaybackContextPayload {
 }
 
 export interface NativeCatalogTrackPayload {
+  originalTitle?: string;
+  fmLane?: string;
+  externalExpiresAt?: number;
+  externalVipCheck?: PlaybackCheck;
+  externalHeaders?: Record<string, string>;
+  externalCacheKey?: string;
   queuedByUser?: boolean;
   id: string;
   hash: string;
@@ -270,6 +284,7 @@ export interface PlaybackDiagnosticsReport {
 export interface EchoPlayerPluginInterface {
   readSpectrum(): Promise<{ bands?: number[] } | undefined>;
   load(options: {
+    vipCheck?: PlaybackCheck;
     url: string;
     headers?: Record<string, string>;
     metadata: PlayerTrackMetadata;
@@ -421,6 +436,8 @@ const EchoPlayerNative = registerPlugin<EchoPlayerPluginInterface>('EchoPlayer')
 
 // Lightweight HTMLAudio fallback for browser preview & tests
 class WebAudioFallback {
+  private vipCheck?: PlaybackCheck;
+  private songId?: string;
   private audio: HTMLAudioElement | null = typeof Audio !== 'undefined' ? new Audio() : null;
   private trackSeq = 0;
   private timeTimer: ReturnType<typeof setInterval> | null = null;
@@ -481,6 +498,8 @@ class WebAudioFallback {
   }
 
   async load(options: {
+    vipCheck?: PlaybackCheck;
+    songId?: string;
     url: string;
     metadata: PlayerTrackMetadata;
     autoPlay?: boolean;
@@ -488,6 +507,8 @@ class WebAudioFallback {
     startPositionMs?: number;
   }) {
     this.trackSeq = options.trackSeq;
+    this.songId = options.songId;
+    this.vipCheck = options.vipCheck;
     if (!this.audio) return;
     this.audio.src = options.url;
     this.audio.load();
@@ -585,6 +606,8 @@ class WebAudioFallback {
 
   async getState(): Promise<PlayerStateSnapshot> {
     return {
+      currentSongId: this.songId,
+      vipCheck: this.vipCheck,
       isPlaying: Boolean(this.audio && !this.audio.paused),
       isBuffering: false,
       currentTimeMs: Math.round((this.audio?.currentTime || 0) * 1000),

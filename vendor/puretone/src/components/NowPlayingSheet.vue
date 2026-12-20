@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import VipUsageBadge from './VipUsageBadge.vue';
 import VinylRecord from './VinylRecord.vue';
 import PlaybackTitle from './PlaybackTitle.vue';
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -1740,6 +1741,20 @@ function onSharedArtworkClick(slotId: RingSlotId) {
   if (Date.now() - lastArtworkTouchEndAt >= 450) tapCover();
 }
 
+// A synthetic touch click can land on the footer after the original target
+// moved. Require a down on the queue icon itself, while retaining keyboard access.
+let queuePress: { x: number; y: number } | undefined;
+function clearQueuePress() { queuePress = undefined; }
+function armQueueButton(event: PointerEvent) {
+  queuePress = event.isPrimary && event.button === 0 ? { x: event.clientX, y: event.clientY } : undefined;
+}
+function openQueueFromButton(event: MouseEvent) {
+  const press = queuePress;
+  queuePress = undefined;
+  if (event.detail && (!press || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 14)) return;
+  toggleMode('queue');
+}
+
 function toggleMode(target: 'lyrics' | 'queue') {
   echoSystem.haptic('selection');
   measureArtworkSlots();
@@ -1967,10 +1982,10 @@ onUnmounted(() => {
               @touchcancel.passive="onCoverTouchCancel"
             >
               <WaveArtwork
-                v-if="settings.useVisualCover && ui.nowPlayingMode === 'cover' && slotId === centerSlotId"
+                v-if="settings.useVisualCover && ui.nowPlayingMode === 'cover'"
                 class="np-visual-cover"
                 :variant="settings.waveStyle"
-                :obscured="!!ui.playerPanel"
+                :obscured="!!ui.playerPanel" :standby="slotId !== centerSlotId" :artwork-url="slotUrls[slotId]"
               />
               <VinylRecord
                 v-else
@@ -1999,7 +2014,10 @@ onUnmounted(() => {
             >
               <div ref="miniSlotRef" class="np-mini-slot" aria-hidden="true" />
               <div class="np-mini-meta min-w-0 flex-1">
-                <div class="text-[16px] font-semibold text-white truncate">{{ player.currentSong.title }}</div>
+                <div class="text-[16px] font-semibold text-white flex items-center gap-1.5">
+                  <span class="truncate">{{ player.currentSong.title }}</span>
+                  <VipUsageBadge :grant="player.currentVipGrant" v-if="player.currentUsesVip" />
+                </div>
                 <div class="text-[13px] text-white/65 truncate flex items-center gap-1.5">
                   <span class="truncate">{{ player.currentSong.artist }}</span>
                   <span
@@ -2094,7 +2112,7 @@ onUnmounted(() => {
             </button>
 
             <div class="np-meta-row">
-              <PlaybackTitle :title="player.currentSong.title" />
+              <PlaybackTitle :title="player.currentSong.title" :vip="player.currentUsesVip" :grant="player.currentVipGrant" />
               <button
                 type="button"
                 class="np-artist max-w-full inline-flex items-center gap-0.5 bg-transparent border-0 p-0 text-white/75 active:text-white transition-colors"
@@ -2406,7 +2424,7 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div class="np-transport">
+          <div class="np-transport" @pointerdown="clearQueuePress">
             <button
               type="button"
               class="np-skip-btn np-transport-btn np-skip-prev"
@@ -2501,7 +2519,8 @@ onUnmounted(() => {
               class="np-tool-btn am-tap"
               :class="{ 'is-on': ui.nowPlayingMode === 'queue' }"
               aria-label="Up Next"
-              @click="toggleMode('queue')"
+              @pointerdown="armQueueButton" @pointercancel="clearQueuePress"
+              @click.stop="openQueueFromButton"
             >
               <Icon :icon="iconPlaylist" class="w-6 h-6" />
             </button>
@@ -2582,7 +2601,7 @@ onUnmounted(() => {
 
               <!-- Title / Artist / Quick Buttons -->
               <div class="np-meta-row">
-                <PlaybackTitle :title="player.currentSong.title" />
+                <PlaybackTitle :title="player.currentSong.title" :vip="player.currentUsesVip" :grant="player.currentVipGrant" />
                 <button
                   type="button"
                   class="np-artist max-w-full inline-flex items-center gap-0.5 bg-transparent border-0 p-0 text-white/75 active:text-white transition-colors"

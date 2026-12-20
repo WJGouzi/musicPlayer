@@ -9,22 +9,18 @@ import {
   kugouApi,
   setActiveKugouAuth,
   setKugouAuthExpiredHandler,
+  setKugouRenewalHandler,
   setKugouVerificationHandler,
+  type KugouApiResponse,
   type VerificationChallenge,
 } from '@/services/kugou/kugouEngine';
-import { fetchVipExpiryText } from '@/services/kugou/accountProfileHelpers';
+import { fetchVipExpiryText, isFutureDate } from '@/services/kugou/accountProfileHelpers';
 
 const STORAGE_KEY = 'accounts.v1';
 
 interface PersistedAccounts {
   accounts: AccountProfile[];
   activeUserId: string;
-}
-
-function isFutureDate(dateStr?: string): boolean {
-  if (!dateStr) return false;
-  const ts = Date.parse(String(dateStr).replace(/-/g, '/'));
-  return !Number.isNaN(ts) && ts > Date.now();
 }
 
 function parseVipTiers(vipData: Record<string, any> | null, fallbackListenExpiry: string) {
@@ -43,15 +39,16 @@ function parseVipTiers(vipData: Record<string, any> | null, fallbackListenExpiry
   const svip = findTier((b) => /svip|super/i.test(String(b?.product_type || b?.busi_type || '')));
   const luxuryVip = findTier((b) => /^vip$/i.test(String(b?.product_type || '')) || /luxury|music/i.test(String(b?.busi_type || '')));
 
-  let conceptVip = findTier((b) => /concept|youth/i.test(String(b?.busi_type || b?.product_type || '')));
+  let conceptVip = findTier((b) => b?.product_type !== 'tvip' && /concept|youth/i.test(String(b?.busi_type || b?.product_type || '')));
   if (!conceptVip.active && vipData?.m_end_time) {
     const end = String(vipData.m_end_time).trim();
     if (isFutureDate(end)) conceptVip = { active: true, endTime: end };
   }
 
   let listenVip = findTier((b) => /tvip|roam|listen|changting/i.test(String(b?.product_type || b?.busi_type || '')));
-  const listenFallback = String(vipData?.tvip_end_time || vipData?.roam_end_time || fallbackListenExpiry || '').trim();
-  if ((!listenVip.active || !listenVip.endTime) && isFutureDate(listenFallback)) {
+  const listenFallback = [fallbackListenExpiry, vipData?.tvip_end_time, vipData?.roam_end_time]
+    .map(value => String(value || '').trim()).find(isFutureDate);
+  if ((!listenVip.active || !listenVip.endTime) && listenFallback) {
     listenVip = { active: true, endTime: listenFallback };
   }
 
@@ -62,6 +59,7 @@ export const useAccountsStore = defineStore('accounts', () => {
   const accounts = ref<AccountProfile[]>([]);
   const activeUserId = ref<string>('');
   const refreshing = ref(false);
+  const storageError = ref(false);
   const sessionExpired = ref(false);
   const sessionExpiredReason = ref('');
 
@@ -92,7 +90,7 @@ export const useAccountsStore = defineStore('accounts', () => {
             token: acc.token,
             userid: acc.userid,
             t1: acc.t1,
-            vipType: acc.vipType || (acc.isVip ? 6 : 0),
+            vipType: acc.vipType || 0,
             vipToken: acc.vipToken,
           }
         : null,
@@ -100,10 +98,16 @@ export const useAccountsStore = defineStore('accounts', () => {
   }
 
   async function persist() {
-    await echoSystem.kvSetJson(STORAGE_KEY, {
-      accounts: accounts.value,
-      activeUserId: activeUserId.value,
-    });
+    try {
+      if (accounts.value.length === 0) await echoSystem.kvDelete(STORAGE_KEY);
+      else await echoSystem.kvSetJson(STORAGE_KEY, {
+        accounts: accounts.value,
+        activeUserId: activeUserId.value,
+      });
+      storageError.value = false;
+    } catch {
+      storageError.value = true;
+    }
   }
 
   async function hydrate(options: { deferNetworkRefresh?: boolean } = {}) {
@@ -119,6 +123,18 @@ export const useAccountsStore = defineStore('accounts', () => {
     // (e.g. errCode 20028). Instead of interrupting playback with the verification modal,
     // auto-reject the challenge so only that request fails while everything else keeps working.
     setKugouVerificationHandler(() => Promise.resolve(false));
+    setKugouRenewalHandler(async (userid, token) => {
+      const target = activeAccount.value;
+      if (!target || target.userid !== userid || target.token !== token) return false;
+      await waitForProfile(target);
+      if (target !== activeAccount.value) return false;
+      if (target.token !== token) return true;
+      const renewed = await renewSession(target);
+      if (target !== activeAccount.value) return false;
+      syncActiveAuth();
+      await persist();
+      return renewed;
+    });
     setKugouAuthExpiredHandler((reason) => {
       markSessionExpired(reason);
     });
@@ -145,8 +161,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     activeUserId.value = profile.userid;
     clearSessionExpired();
     syncActiveAuth();
-    await persist();
     void refreshAccountProfile(profile.userid);
+    await persist();
   }
 
   async function switchAccount(userid: string) {
@@ -156,8 +172,8 @@ export const useAccountsStore = defineStore('accounts', () => {
     activeUserId.value = target.userid;
     clearSessionExpired();
     syncActiveAuth();
-    await persist();
     void refreshAccountProfile(userid);
+    await persist();
   }
 
   async function removeAccount(userid: string) {
@@ -182,73 +198,128 @@ export const useAccountsStore = defineStore('accounts', () => {
     await persist();
   }
 
-  async function refreshAccountProfile(userid?: string) {
-    const target = accounts.value.find((a) => a.userid === (userid || activeUserId.value));
-    if (!target) return;
-    refreshing.value = true;
+  // Share refreshes across startup, foreground, login and profile views. A fresh
+  // login replaces the profile object, so an older response cannot update it.
+  const refreshingProfiles = new Map<AccountProfile, Promise<void>>();
+
+  async function refreshAccountProfile(userid?: string, afterClaim = false): Promise<void> {
+    const target = accounts.value.find(a => a.userid === (userid || activeUserId.value));
+    if (!target?.token) return;
+    const pending = refreshingProfiles.get(target);
+    if (pending) {
+      if (!afterClaim) return pending;
+      await pending;
+      if (target !== activeAccount.value) return;
+    }
+    const task = loadProfile(target, afterClaim).finally(() => {
+      refreshingProfiles.delete(target);
+      refreshing.value = refreshingProfiles.size > 0;
+    });
+    refreshingProfiles.set(target, task);
+    return task;
+  }
+
+  async function waitForProfile(target: AccountProfile) {
+    await refreshingProfiles.get(target);
+  }
+
+  const rotations = new WeakMap<AccountProfile, Promise<boolean>>();
+  function renewSession(target: AccountProfile): Promise<boolean> {
+    const pending = rotations.get(target);
+    if (pending) return pending;
+    const next = rotateLogin(target).finally(() => rotations.delete(target));
+    rotations.set(target, next);
+    return next;
+  }
+
+  async function rotateLogin(target: AccountProfile): Promise<boolean> {
     try {
+      const res = await kugouApi.refreshToken({ token: target.token, userid: target.userid, t1: target.t1 });
+      const data = res?.body?.data ?? res?.body;
+      if (res?.status !== 200 || !data || Number(res.body.status) !== 1 ||
+          Number(res.body.error_code || res.body.errcode || 0) !== 0 ||
+          (data.userid && String(data.userid) !== target.userid)) return false;
+      // A renewed login and a playback grant are separate. Do not reuse
+      // the previous grant after the account session has rotated.
+      const nextToken = String(data.token || '').trim();
+      const grant = data.vip_token ?? res.body.vip_token;
+      if (grant !== undefined || (nextToken && nextToken !== target.token)) {
+        target.vipToken = String(grant || '').trim() || undefined;
+      }
+      if (data.t1) target.t1 = String(data.t1);
+      if (data.vip_type !== undefined) target.vipType = Number(data.vip_type);
+      if (nextToken) target.token = nextToken;
+      return Boolean(nextToken);
+    } catch {
+      return false;
+    }
+  }
+
+  async function loadProfile(target: AccountProfile, afterClaim: boolean) {
+    refreshing.value = true;
+    const stillSaved = () => accounts.value.includes(target);
+    const fetchDetails = () => {
       const auth = { token: target.token, userid: target.userid };
-      const [detailRes, vipRes, expiry] = await Promise.all([
-        kugouApi.getUserDetail(auth).catch(() => null),
-        kugouApi.getUserVipDetail(auth).catch(() => null),
+      // KuGou also rejects promises with a structured auth error.
+      const asResponse = (err: unknown) => isKugouAuthExpiredResponse(err as KugouApiResponse) ? err as KugouApiResponse : null;
+      return Promise.all([
+        kugouApi.getUserDetail(auth).catch(asResponse),
+        kugouApi.getUserVipDetail(auth).catch(asResponse),
         fetchVipExpiryText(auth).catch(() => ''),
       ]);
+    };
 
-      if (isKugouAuthExpiredResponse(detailRes) || isKugouAuthExpiredResponse(vipRes)) {
-        markSessionExpired();
+    let [detailRes, vipRes, expiry] = await fetchDetails();
+    if (!stillSaved()) return;
+    const expired = () => isKugouAuthExpiredResponse(detailRes) || isKugouAuthExpiredResponse(vipRes);
+    const needsRenewal = expired();
+    if (needsRenewal) {
+      const renewed = await renewSession(target);
+      if (!stillSaved()) return;
+      if (renewed) [detailRes, vipRes, expiry] = await fetchDetails();
+      if (!stillSaved()) return;
+      if (!renewed || expired()) {
+        if (target === activeAccount.value) markSessionExpired();
         return;
       }
-
-      const data = detailRes?.body?.data;
-      if (data && typeof data === 'object') {
-        clearSessionExpired();
-        if (data.nickname) target.nickname = String(data.nickname);
-        if (data.pic) target.avatar = fixCoverUrl(String(data.pic), 240);
-        if (data.vip_type !== undefined) target.vipType = Number(data.vip_type);
-        if (data.p_grade !== undefined) target.pGrade = Number(data.p_grade);
-        if (data.friends !== undefined) target.friends = Number(data.friends);
-        if (data.follows !== undefined) target.follows = Number(data.follows);
-        if (data.fans !== undefined) target.fans = Number(data.fans);
-        if (data.n_visitors !== undefined || data.visitors !== undefined) {
-          target.visitors = Number(data.n_visitors ?? data.visitors ?? 0);
-        }
-        if (data.gender !== undefined) target.gender = Number(data.gender);
-        if (data.province) target.province = String(data.province);
-        if (data.city) target.city = String(data.city);
-        if (data.rtime) target.registerTime = Number(data.rtime);
-        if (data.duration !== undefined) target.listenDurationMin = Number(data.duration);
-      }
-
-      const vipData = vipRes?.body?.data ?? null;
-      const tiers = parseVipTiers(vipData, expiry || target.tvipEndTime || '');
-      target.vipTiers = tiers;
-
-      const bestListenExpiry = expiry || tiers.listenVip.endTime || '';
-      if (bestListenExpiry) {
-        target.tvipEndTime = bestListenExpiry;
-        target.vipEndTime = bestListenExpiry;
-        target.isVip = true;
-      }
-      // Opportunistically obtain vip_token (used by /v6/priv_url for true VIP FLAC / Hi-Res) if missing
-      if (!target.vipToken && target.token && target.userid) {
-        try {
-          const tokRes = await kugouApi.refreshToken({ token: target.token, userid: target.userid, t1: target.t1 });
-          const td = tokRes?.body?.data ?? tokRes?.body ?? {};
-          const nextVipTok = String(td?.vip_token || '').trim();
-          const nextTok = String(td?.token || '').trim();
-          if (nextVipTok) target.vipToken = nextVipTok;
-          if (nextTok) target.token = nextTok;
-        } catch {
-          // non-fatal: keep existing session token
-        }
-      }
-      if (target.userid === activeUserId.value) {
-        syncActiveAuth();
-      }
-      await persist();
-    } finally {
-      refreshing.value = false;
     }
+
+    const data = detailRes?.body?.data;
+    if (data && typeof data === 'object') {
+      if (target === activeAccount.value) clearSessionExpired();
+      if (data.nickname) target.nickname = String(data.nickname);
+      if (data.pic) target.avatar = fixCoverUrl(String(data.pic), 240);
+      if (data.vip_type !== undefined) target.vipType = Number(data.vip_type);
+      if (data.p_grade !== undefined) target.pGrade = Number(data.p_grade);
+      if (data.friends !== undefined) target.friends = Number(data.friends);
+      if (data.follows !== undefined) target.follows = Number(data.follows);
+      if (data.fans !== undefined) target.fans = Number(data.fans);
+      if (data.n_visitors !== undefined || data.visitors !== undefined) {
+        target.visitors = Number(data.n_visitors ?? data.visitors ?? 0);
+      }
+      if (data.gender !== undefined) target.gender = Number(data.gender);
+      if (data.province) target.province = String(data.province);
+      if (data.city) target.city = String(data.city);
+      if (data.rtime) target.registerTime = Number(data.rtime);
+      if (data.duration !== undefined) target.listenDurationMin = Number(data.duration);
+    }
+
+    const vipData = vipRes?.body?.data;
+    if ((vipData && typeof vipData === 'object') || expiry) {
+      const tiers = parseVipTiers(vipData, expiry);
+      target.vipTiers = tiers;
+      target.tvipEndTime = expiry || tiers.listenVip.endTime || tiers.conceptVip.endTime;
+      target.vipEndTime = target.tvipEndTime || tiers.luxuryVip.endTime || tiers.svip.endTime;
+      target.isVip = Boolean(target.tvipEndTime || Object.values(tiers).some(tier => tier.active));
+    }
+    // A valid concept TVIP can play through v5 with the ordinary login. Its
+    // empty vip_token is not an expired session. Refresh once after a claim.
+    const listening = target.vipTiers?.listenVip;
+    const hasTvip = listening?.active && (!listening.endTime || isFutureDate(listening.endTime));
+    if (!needsRenewal && (afterClaim || (!target.vipToken && !hasTvip))) await renewSession(target);
+    if (!stillSaved()) return;
+    if (target === activeAccount.value) syncActiveAuth();
+    await persist();
   }
 
   return {
@@ -259,6 +330,7 @@ export const useAccountsStore = defineStore('accounts', () => {
     sessionExpired,
     sessionExpiredReason,
     refreshing,
+    storageError,
     pendingChallenge,
     markSessionExpired,
     clearSessionExpired,
@@ -269,5 +341,6 @@ export const useAccountsStore = defineStore('accounts', () => {
     removeAccount,
     updateVipExpiry,
     refreshAccountProfile,
+    waitForProfile,
   };
 });

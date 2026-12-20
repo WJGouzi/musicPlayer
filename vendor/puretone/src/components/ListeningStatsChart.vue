@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import VipUsagePanel from './VipUsagePanel.vue';
 import { Icon } from '@iconify/vue';
 import iconChartBar from '@iconify/icons-tabler/chart-bar';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
@@ -65,7 +66,8 @@ const avgLineBottomPct = computed(() => {
   return Math.min(92, Math.max(8, Math.round((s.avgMinutes / s.maxMinutes) * 100)));
 });
 
-const songListTab = ref<'recent' | 'top'>('recent');
+type SongListTab = 'recent' | 'top' | 'vip';
+const songListTab = ref<SongListTab>('recent');
 const topSongsList = computed(() => stats.topSongs.slice(0, 20));
 const recentSongs = computed(() => player.visibleRecentPlays.slice(0, 20));
 const maxTopSongPlays = computed(() =>
@@ -99,7 +101,7 @@ function playRecentSong(song: Song) {
   void player.playSong(song);
 }
 
-function selectSongListTab(tab: 'recent' | 'top') {
+function selectSongListTab(tab: SongListTab) {
   if (songListTab.value === tab) return;
   echoSystem.haptic('selection');
   songListTab.value = tab;
@@ -332,11 +334,11 @@ function selectSongListTab(tab: 'recent' | 'top') {
 
     <!-- Recently Played / Most-Played Top 20 with Tab Switch -->
     <div class="pt-3 am-hairline-t space-y-2" data-listening-song-lists>
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex p-0.5 rounded-xl bg-[var(--bg-subtle)] shrink-0">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex flex-1 p-0.5 rounded-xl bg-[var(--bg-subtle)]">
           <button
             type="button"
-            class="px-2.5 h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
+            class="flex-1 whitespace-nowrap px-1 h-8 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
             :class="
               songListTab === 'recent'
                 ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-xs'
@@ -349,7 +351,7 @@ function selectSongListTab(tab: 'recent' | 'top') {
           </button>
           <button
             type="button"
-            class="px-2.5 h-7 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
+            class="flex-1 whitespace-nowrap px-1 h-8 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
             :class="
               songListTab === 'top'
                 ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-xs'
@@ -360,8 +362,13 @@ function selectSongListTab(tab: 'recent' | 'top') {
           >
             {{ t('stats.mostPlayedTab') }}
           </button>
+          <button
+            type="button" data-stats-tab-vip
+            class="flex-1 whitespace-nowrap px-1 h-8 rounded-[9px] text-[12px] font-semibold border-0 transition-colors"
+            :class="songListTab === 'vip' ? 'bg-[var(--seg-thumb-bg)] text-[var(--text-primary)] shadow-xs' : 'bg-transparent text-[var(--text-secondary)]'"
+            @click="selectSongListTab('vip')"
+          >vip</button>
         </div>
-        <span class="text-[11px] text-[var(--text-tertiary)]">{{ t('stats.tapToPlay') }}</span>
       </div>
 
       <div class="space-y-1.5">
@@ -399,7 +406,7 @@ function selectSongListTab(tab: 'recent' | 'top') {
         </template>
 
         <!-- Tab: 常听 Top 20 -->
-        <template v-else>
+        <template v-else-if="songListTab === 'top'">
           <div
             v-if="!topSongsList.length"
             class="py-6 text-center text-[12.5px] text-[var(--text-secondary)]"
@@ -448,6 +455,7 @@ function selectSongListTab(tab: 'recent' | 'top') {
             <Icon :icon="iconPlayerPlayFilled" class="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
           </div>
         </template>
+        <VipUsagePanel v-else @play="playRecentSong" />
       </div>
     </div>
   </section>

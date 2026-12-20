@@ -18,6 +18,7 @@ import {
   parseMeluneExtensionDeepLink,
 } from '@/services/plugins/deepLink';
 import {
+  computeUtf8Sha256Hex,
   downloadAndVerifyPluginBundle,
   fetchPluginRegistry,
   parseLocalPluginBundleJson,
@@ -52,6 +53,20 @@ const DEFAULT_STALE_TTL_MS = 15 * 60_000;
 // Audio-source plugins shipped inside this build (offline preinstall so all four
 // sources work on first launch). Drop a `{ manifest, code }` bundle into
 // src/assets/bundled-plugins/ to add one.
+const PRE_FM_BUNDLES: Record<string, string> = {
+  "melune-netease-cloud": "5fb996de9f20d44b3d20603281838e7d2944993da841661963a46afc7c77a5d1",
+  "melune-qq-music": "ce355a6a1251ba8f05a14973ae7a88fe1569041e43ac407afa736a9159ba776b",
+  "melune-qishui-music": "d336cff56deee29d79f6ea95873707b4ef707141233c7f794317dae0acf79c27"
+};
+const STOCK_NETEASE = new Set([
+  '84cbc04d6598d0c43770f4985f7de3fc9ebaa850101ddf593b492baeebd8d7ba', // 扩大 FM 同版本搜索前的内置版本
+  '71849b84a5d472fcb26763210212389a7f913c0cba7539f58f197bf2f1d12ecd', // 歌单预览前的内置版本
+  'ad47833d50b703dc1a5b3332175f6c518a3c309b1159283a76654a1ecdd83040', // 原版红心同步
+  PRE_FM_BUNDLES['melune-netease-cloud'],
+  'c5f5ea221a6b963c72cbcd073f0e21fa196c85ab185a84c0da5158076b727db5', // 听屿 1.2.3
+  'c35bc9163b62e76e5a59ac43b520f082193912b250fa7af1c62c9d71f8a3cdec', // 听屿 1.2.4
+  'ccd7d118b7a571e776973e4d041bd12172854d9307c8f2ff0a9fb265dfa2cd2f', // 插件中心 1.6.2
+]);
 const BUNDLED_PLUGIN_BUNDLES: string[] = Object.values(
   import.meta.glob<string>('../assets/bundled-plugins/*.json', {
     query: '?raw',
@@ -461,6 +476,18 @@ export const usePluginsStore = defineStore('plugins', () => {
         continue;
       }
       const { manifest, code, sha256 } = parsed;
+      // A registry update changes sourceUrl. Only replace known unmodified releases.
+      const prior = installed.value.find(p => p.manifest.id === manifest.id);
+      const sourceUrl = 'bundled://' + manifest.id + '.json';
+      if (prior && prior.manifest.sha256 !== sha256) {
+        const oldHash = prior.manifest.sha256;
+        const stock = (prior.sourceUrl === sourceUrl && PRE_FM_BUNDLES[manifest.id] === oldHash) ||
+          (manifest.id === 'melune-netease-cloud' && STOCK_NETEASE.has(oldHash));
+        if (stock && computeUtf8Sha256Hex(prior.code) === oldHash) {
+          Object.assign(prior, { manifest: { ...manifest, sha256 }, code, sourceUrl, updatedAt: Date.now() });
+          installedChanged = true;
+        }
+      }
       if (seeded.has(manifest.id)) continue;
       seeded.add(manifest.id);
       seededChanged = true;

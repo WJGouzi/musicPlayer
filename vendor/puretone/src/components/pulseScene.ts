@@ -4,8 +4,9 @@ const BPM = 120,
   T_BEAT0 = 0.6,
   T_GATHER = 2.4,
   T_LOGO = 3.0;
-export const T_OUT = 4.2,
-  T_END = 4.6;
+// Preserve the choreography on its original time axis, including the logo and fade.
+const SCENE_OUT = 4.2, SCENE_END = 4.6;
+export const T_END = 3, T_OUT = SCENE_OUT * T_END / SCENE_END;
 // Heavy WebView startup work can delay a frame long enough to skip the entire logo.
 export function advancePulseTime(seconds: number, deltaMs: number) {
   return seconds + Math.max(0, Math.min(200, deltaMs)) / 1000;
@@ -21,7 +22,7 @@ const backOut = (p: number) => {
   return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
 };
 function kickAt(t: number) {
-  if (t < T_BEAT0 || t > T_OUT + 0.3) return 0;
+  if (t < T_BEAT0 || t > SCENE_OUT + 0.3) return 0;
   const ph = ((t - T_BEAT0) / BEAT) % 1;
   return Math.exp(-ph * 7);
 }
@@ -131,7 +132,7 @@ export function createPulseScene(ctx: CanvasRenderingContext2D) {
       s = Math.min(W, H * 0.88) / 390;
     for (let n = 0; ; n++) {
       const bt = T_BEAT0 + n * BEAT;
-      if (bt > t || bt > T_OUT) break;
+      if (bt > t || bt > SCENE_OUT) break;
       const age = t - bt;
       if (age > 1.6) continue;
       const p = age / 1.6;
@@ -262,10 +263,11 @@ export function createPulseScene(ctx: CanvasRenderingContext2D) {
     spacedText('每一刻，都有节拍', W / 2, H * 0.9, 3 * s);
   }
 
-  function render(t: number) {
+  function render(seconds: number) {
+    const t = seconds * SCENE_END / T_END;
     const k = kickAt(t);
     ctx.save();
-    const zp = easeInOut(seg(t, T_OUT, T_END));
+    const zp = easeInOut(seg(t, SCENE_OUT, SCENE_END));
     if (zp > 0) {
       ctx.translate(W / 2, H * 0.46);
       ctx.scale(1 + 0.08 * zp, 1 + 0.08 * zp);

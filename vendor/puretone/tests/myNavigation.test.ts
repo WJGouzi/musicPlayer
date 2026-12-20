@@ -8,6 +8,10 @@ import { echoSystem } from '@/native/echoSystem';
 import { useHotSearchStore } from '@/stores/hotSearch';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import MyView from '@/views/MyView.vue';
+import SettingsTabPanel from '@/components/SettingsTabPanel.vue';
+import ListeningStatsChart from '@/components/ListeningStatsChart.vue';
+import VipUsagePanel from '@/components/VipUsagePanel.vue';
+import { useVipHistoryStore } from '@/stores/vipHistory';
 
 vi.mock('@/views/HomeView.vue', () => ({ default: {} }));
 vi.mock('@/components/ProfileContent.vue', () => ({
@@ -32,6 +36,32 @@ describe('mobile profile navigation', () => {
     expect(html).not.toContain('扩展插件');
     expect(html).not.toContain('<h1');
     expect(router.resolve('/vivo').matched[0]?.redirect).toBe('/me/settings');
+  });
+
+  it('groups both logins and icon-only help below storage and above plugins', async () => {
+    const html = await renderToString(createSSRApp(SettingsTabPanel,{active:false}).use(createPinia()));
+    expect(html).toMatch(/存储与系统[\s\S]*data-settings-account[\s\S]*data-settings-plugins/);
+    for (const name of ['酷狗音乐','网易云音乐']) {
+      expect(html).toContain('aria-label="登录'+name+'"');
+      expect(html).toContain('aria-label="'+name+'登录用途"');
+    }
+    expect(html).not.toContain('酷狗账号与 VIP');
+    expect(html).not.toContain('领取资格、可听歌曲');
+  });
+
+  it('renders the lowercase vip tab and song rows without counters or diagnostic labels', async () => {
+    const pinia = createPinia();
+    const chart = await renderToString(createSSRApp(ListeningStatsChart).use(pinia));
+    expect(chart).toMatch(/data-stats-tab-top[\s\S]*data-stats-tab-vip[^>]*>vip<\/button>/);
+    const history = useVipHistoryStore(pinia);
+    const read = vi.spyOn(echoSystem,'kvGetJson').mockResolvedValueOnce({one:{
+      song:{id:'one',hash:'',title:'候鸟',artist:'演唱者'},count:12,source:'kugou',lastPlayedAt:20,
+    }});
+    try { await history.hydrate(); } finally { read.mockRestore(); }
+    const html = await renderToString(createSSRApp(VipUsagePanel).use(pinia));
+    expect(html).toContain('data-vip-usage-item');
+    expect(html.replace(/<[^>]*>/g,'')).toMatch(/^\s*候鸟\s*VIP\s*演唱者\s*$/);
+    expect(history.totalPlays).toBe(12);
   });
 
   it('shares an online hint only when a hot keyword matches a song', async () => {

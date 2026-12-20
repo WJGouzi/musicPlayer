@@ -11,7 +11,16 @@ export interface SongArtistRef {
   name: string;
 }
 
+export type FmLane = 'taste' | 'style' | 'explore';
+export type FmSource = 'kugou' | 'netease' | 'qq' | 'qishui';
+
 export interface Song {
+  /** Recommendation provenance is independent of the selected playback stream. */
+  fm?: { lane: FmLane; source: FmSource; collection?: string };
+  originalTitle?: string;
+  genre?: string;
+  language?: string;
+  releaseYear?: number;
   /** A listener explicitly added this item, even if FM discovery would exclude it. */
   queuedByUser?: boolean;
   id: string;

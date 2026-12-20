@@ -2,14 +2,18 @@
 import { useShortVideoRefresh } from '@/composables/useShortVideoRefresh';
 import { ELECTRONIC_RANK_ID, hotRankPage, warmElectronicRank } from '@/services/playback/hotRank';
 import { useSongList } from '@/composables/useSongList';
-import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
 import iconMusic from '@iconify/icons-tabler/music';
 import iconPlayerPlayFilled from '@iconify/icons-tabler/player-play-filled';
 import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconRadio from '@iconify/icons-tabler/radio';
+import iconEditCards from '@iconify/icons-tabler/adjustments-horizontal';
+import iconTrophy from '@iconify/icons-tabler/trophy';
+import { useHomeCards, rankLocation, rankSource, SHORT_VIDEO_ID } from '@/stores/homeCards';
+import { useMusicLists } from '@/stores/musicLists';
 import iconSparkles from '@iconify/icons-tabler/sparkles';
 import HomeMediaShelf from '@/components/HomeMediaShelf.vue';
 import HomeRankings from '@/components/HomeRankings.vue';
@@ -19,7 +23,7 @@ import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import iconLoader from '@iconify/icons-tabler/loader-2';
 import type { PlaylistSummary, Song } from '@/types/music';
 import { kugouApi, type RankChartSummary } from '@/services/kugou/kugouEngine';
-import { chartDirectory, newReleases } from '@/services/kugou/discoveryLists';
+import { newReleases } from '@/services/kugou/discoveryLists';
 import { loadShortVideoHot, shortVideoHotSnapshot } from '@/services/kugou/shortVideoHot';
 import { createPlayabilityRefiner } from '@/services/playback/playability';
 import {
@@ -40,6 +44,7 @@ import { useNetworkStore } from '@/stores/network';
 import HomeStations from '@/components/HomeStations.vue';
 import { useStationsStore } from '@/stores/stations';
 import HomeFavorites from '@/components/HomeFavorites.vue';
+import HomeMusicLists from '@/components/HomeMusicLists.vue';
 import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
@@ -58,7 +63,24 @@ const { t, effectiveLocale } = useI18n();
 
 const dailySongs = useSongList();
 const refineDaily = createPlayabilityRefiner();
-const rankCharts = ref<RankChartSummary[]>([]);
+const cards = useHomeCards();
+const musicLists = useMusicLists();
+const rankCharts = computed(() => cards.remaining);
+const otherCharts = computed(() => rankCharts.value.slice(0, 3));
+const homeScroll = ref<InstanceType<typeof PullToRefresh>>();
+let savedTop = 0;
+let atBottom = false;
+// KeepAlive caches the component, but the WebView loses nested scrolling when the DOM detaches.
+onBeforeRouteLeave(() => {
+  const el = homeScroll.value?.scrollRef;
+  if (!el) return;
+  savedTop = el.scrollTop;
+  atBottom = savedTop > 0 && el.scrollHeight - el.clientHeight - savedTop <= 1;
+});
+onActivated(() => {
+  const el = homeScroll.value?.scrollRef;
+  if (el) el.scrollTop = atBottom ? el.scrollHeight : savedTop;
+});
 const newSongs = useSongList();
 const releases = useHomeSongRows(iconMusic);
 const playlists = computed(() => playlistsStore.playlists);
@@ -66,7 +88,7 @@ const loadingDiscovery = ref(false);
 const discoveryFailed = ref(false);
 
 const shortVideoHotSongs = computed(() => player.filterDislikedSongs(shortVideoHotSnapshot.value?.songs || []));
-const checkingShortVideo = ref(false);
+
 const shortVideoHeroCover = computed(
   () => shortVideoHotSongs.value.find((s) => Boolean(s.coverUrl))?.coverUrl || '',
 );
@@ -137,7 +159,7 @@ const fmHeroSubtitle = computed(() => {
 
 // 卡片播放按钮的「播放中」状态：与当前队列来源 + 播放状态同步。
 const dailyPlaying = computed(() => player.queueSource === 'daily' && player.isPlaying);
-const shortVideoPlaying = computed(() => player.queueSource === 'shortvideo' && player.isPlaying);
+
 const fmPlaying = computed(() => fmIsCurrentSource.value && player.isPlaying);
 const fmButtonActive = computed(() => player.isResolving
   ? fmIsCurrentSource.value && player.playbackRequested
@@ -169,68 +191,48 @@ function toggleFmPlay() {
   void player.openPersonalFmPlayer();
 }
 
-async function toggleShortVideoPlay() {
-  if (checkingShortVideo.value) return;
-  echoSystem.haptic('light');
-  if (player.queueSource === 'shortvideo' && player.currentSong) {
-    void player.togglePlay();
-    return;
-  }
-  const route = router.currentRoute.value;
-  checkingShortVideo.value = true;
-  try {
-    const started = await player.playVerifiedRank(shortVideoHotSongs.value, 'shortvideo', () => router.currentRoute.value === route);
-    if (!started && router.currentRoute.value === route) void router.push('/short-video-hot');
-  } finally {
-    checkingShortVideo.value = false;
-  }
-}
-
-// The public 电音榜 has its own ID. Keep the shortcut usable before discovery loads.
-const electronicChart = computed<RankChartSummary>(() =>
-  rankCharts.value.find(chart => chart.name === '电音榜' || chart.name === '電音榜')
-  ?? rankCharts.value.find(chart => chart.rankId === ELECTRONIC_RANK_ID)
-  ?? { rankId: ELECTRONIC_RANK_ID, name: t('home.electronicTitle'), intro: '', zone: '', updateFrequency: '', coverUrl: '', previewSongs: [] },
-);
 function warmElectronic() {
-  if (network.isOnline) void warmElectronicRank(electronicChart.value.rankId, song => !player.isSongDisliked(song));
+  if (network.isOnline && cards.layout.cards.includes(ELECTRONIC_RANK_ID)) {
+    void warmElectronicRank(ELECTRONIC_RANK_ID, song => !player.isSongDisliked(song));
+  }
 }
-watch(() => electronicChart.value.rankId, warmElectronic);
-const otherCharts = computed(() =>
-  rankCharts.value.filter(chart => chart.rankId !== electronicChart.value.rankId).slice(0, 3),
-);
-const electronicSubtitle = computed(() => {
-  const frequency = electronicChart.value.updateFrequency;
-  return frequency && frequency !== '周四' ? frequency : t('home.electronicWeekly');
-});
-const electronicSource = computed(() => `rank:${electronicChart.value.rankId}`);
-const fromElectronic = computed(() => player.queueSource === electronicSource.value && !!player.currentSong);
-const electronicPlaying = computed(() => fromElectronic.value && player.isPlaying);
-const fetchingChart = ref(false);
-const electronicLoading = computed(() => fetchingChart.value || (
-  fromElectronic.value && !player.isPlaying && !player.playbackStalledReason && (player.isResolving || player.isBuffering)
-));
-
-async function toggleElectronicPlay() {
-  if (electronicLoading.value) return;
-  if (fromElectronic.value) {
+watch(() => cards.layout.cards.includes(ELECTRONIC_RANK_ID), warmElectronic);
+function subtitle(id: number) {
+  if (id === SHORT_VIDEO_ID) return shortVideoHotSubtitle.value;
+  const chart = cards.chart(id);
+  if (id === ELECTRONIC_RANK_ID && (!chart.updateFrequency || chart.updateFrequency === '周四')) return t('home.electronicWeekly');
+  return chart.updateFrequency || chart.zone || t('home.rankingsTitle');
+}
+function fromRank(id: number) {
+  return player.queueSource === rankSource(id) && !!player.currentSong;
+}
+const fetchingChart = ref<number | null>(null);
+function rankLoading(id: number) {
+  return fetchingChart.value === id || (fromRank(id) && !player.isPlaying &&
+    !player.playbackStalledReason && (player.isResolving || player.isBuffering));
+}
+async function toggleRank(id: number) {
+  if (rankLoading(id)) return;
+  echoSystem.haptic('light');
+  if (fromRank(id)) {
+    fetchingChart.value = null;
     void player.togglePlay();
     return;
   }
-  const chart = electronicChart.value;
   const route = router.currentRoute.value;
   const current = player.currentSong;
   const playing = player.isPlaying;
-  fetchingChart.value = true;
+  fetchingChart.value = id;
+  const active = () => fetchingChart.value === id && router.currentRoute.value === route &&
+    player.currentSong === current && player.isPlaying === playing;
   try {
-    const result = await hotRankPage(chart.rankId).catch(() => null);
-    // Do not take over another song or open a page after the listener has moved on.
-    if (router.currentRoute.value !== route || player.currentSong !== current || player.isPlaying !== playing) return;
-    const active = () => router.currentRoute.value === route && player.currentSong === current && player.isPlaying === playing;
-    const started = await player.playVerifiedRank(result?.songs || [], electronicSource.value, active);
-    if (!started && active()) openRank(chart);
+    const songs = id === SHORT_VIDEO_ID ? shortVideoHotSongs.value
+      : (await hotRankPage(id).catch(() => null))?.songs || [];
+    if (!active()) return;
+    const started = await player.playVerifiedRank(songs, rankSource(id), active);
+    if (!started && active()) openRank(cards.chart(id));
   } finally {
-    fetchingChart.value = false;
+    if (fetchingChart.value === id) fetchingChart.value = null;
   }
 }
 
@@ -253,15 +255,7 @@ function openPlaylist(pl: PlaylistSummary) {
 
 function openRank(chart: RankChartSummary) {
   echoSystem.haptic('light');
-  void router.push({
-    path: `/rank/${chart.rankId}`,
-    query: {
-      name: chart.name,
-      cover: chart.coverUrl,
-      intro: chart.intro,
-      freq: chart.updateFrequency,
-    },
-  });
+  void router.push(rankLocation(chart));
 }
 
 async function loadPublicDiscovery(force = false) {
@@ -270,7 +264,7 @@ async function loadPublicDiscovery(force = false) {
   discoveryFailed.value = false;
   try {
     await Promise.allSettled([
-      chartDirectory(ranks => { rankCharts.value = ranks; }, force),
+      cards.load(force),
       newReleases(fresh => { newSongs.value = fresh.slice(0, 20); }, force),
     ]);
     if (!rankCharts.value.length && !newSongs.value.length) {
@@ -340,6 +334,7 @@ async function loadAccountData() {
 }
 
 async function refreshHome() {
+  musicLists.shuffle();
   warmElectronic();
   await Promise.allSettled([loadHomeData(true), loadShortVideoHot({ force: true }), radio.load(true)]);
 }
@@ -368,173 +363,132 @@ watch(
 
 <template>
   <div class="h-full flex flex-col relative" data-home-page>
-    <PullToRefresh :on-refresh="refreshHome" content-class="pb-4">
-      <div class="home-heading px-5 md:px-7 pt-[calc(var(--safe-top)+18px)] pb-2 max-w-[1380px] mx-auto w-full">
+    <PullToRefresh ref="homeScroll" :on-refresh="refreshHome" content-class="pb-4">
+      <div class="home-heading flex items-center justify-between gap-2 px-5 md:px-7 pt-[calc(var(--safe-top)+18px)] pb-2 max-w-[1380px] mx-auto w-full">
         <h1 class="m-0 text-[16px] font-semibold am-accent-text leading-6" data-home-greeting>
           {{ greeting.text || todayLabel }}
         </h1>
+        <button type="button" class="w-11 h-11 -my-2.5 -mr-2.5 grid place-items-center shrink-0 am-accent-text bg-transparent border-0 am-tap"
+          aria-label="编辑首页卡片" @click="router.push('/home/cards')">
+          <Icon :icon="iconEditCards" class="w-5 h-5" />
+        </button>
       </div>
 
       <section class="px-5 md:px-7 mt-2 max-w-[1380px] mx-auto w-full">
         <div class="grid grid-cols-2 gap-3.5 md:gap-5">
-          <!-- Daily mix and personal radio -->
-          <div
-            class="editorial-poster poster-daily am-tap"
-            role="button"
-            tabindex="0"
-            data-home-daily-poster
-            @click="router.push('/daily')"
-          >
-            <img v-if="dailyHeroCover" :src="dailyHeroCover" alt="" class="poster-bg-img" />
-            <div class="poster-scrim scrim-daily" />
-            <div class="poster-body">
-              <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 whitespace-nowrap">
-                <Icon :icon="iconSparkles" class="w-3 h-3 shrink-0" />
-                <span class="truncate">{{ todayLabel }}</span>
+          <template v-for="card in cards.layout.cards" :key="card">
+            <div
+              v-if="card === 'daily'" class="editorial-poster poster-daily am-tap"
+              role="button"
+              tabindex="0"
+              data-home-daily-poster
+              @click="router.push('/daily')"
+            >
+              <img v-if="dailyHeroCover" :src="dailyHeroCover" alt="" class="poster-bg-img" />
+              <div class="poster-scrim scrim-daily" />
+              <div class="poster-body">
+                <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 whitespace-nowrap">
+                  <Icon :icon="iconSparkles" class="w-3 h-3 shrink-0" />
+                  <span class="truncate">{{ todayLabel }}</span>
+                </div>
+                <div class="mt-auto">
+                  <div class="text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.dailyCurated') }}</div>
+                  <div class="flex items-center justify-between gap-2 mt-1.5">
+                    <span class="text-[12px] text-white/75 truncate">
+                      {{ dailySongs.length ? t('common.songsCount', { count: dailySongs.length }) : t('home.dailySubtitle') }}
+                    </span>
+                    <button
+                      type="button"
+                      class="poster-play-btn lg-fluid-btn am-tap shrink-0"
+                      :aria-label="dailyPlaying ? '暂停' : t('common.play')"
+                      @click.stop="toggleDailyPlay"
+                    >
+                      <Icon
+                        :icon="dailyPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
+                        class="w-4 h-4 text-white"
+                        :class="{ 'translate-x-[1px]': !dailyPlaying }"
+                      />
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div class="mt-auto">
-                <div class="text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.dailyCurated') }}</div>
-                <div class="flex items-center justify-between gap-2 mt-1.5">
-                  <span class="text-[12px] text-white/75 truncate">
-                    {{ dailySongs.length ? t('common.songsCount', { count: dailySongs.length }) : t('home.dailySubtitle') }}
+            </div>
+
+            <div
+              v-else-if="card === 'fm'" class="editorial-poster poster-fm am-tap"
+              role="button"
+              tabindex="0"
+              data-home-fm-poster
+              @click="player.openPersonalFmPlayer()"
+              @keydown.enter.self.prevent="player.openPersonalFmPlayer()"
+              @keydown.space.self.prevent="player.openPersonalFmPlayer()"
+            >
+              <Transition name="fm-cover-fade">
+                <img v-if="fmHeroCover" :key="fmHeroCover" :src="fmHeroCover" alt="" class="poster-bg-img" />
+              </Transition>
+              <div class="poster-scrim scrim-fm" />
+              <div class="poster-body">
+                <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 whitespace-nowrap">
+                  <Icon :icon="iconRadio" class="w-3 h-3 shrink-0" />
+                  <span class="truncate">{{ t('home.fmLabel') }}</span>
+                </div>
+                <div class="mt-auto">
+                  <div class="text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.fmTitle') }}</div>
+                  <div class="flex items-center justify-between gap-2 mt-1.5">
+                    <span class="text-[12px] text-white/80 truncate">{{ fmHeroSubtitle }}</span>
+                    <button
+                      type="button"
+                      class="poster-play-btn lg-fluid-btn am-tap shrink-0 border-0"
+                      :aria-label="fmButtonActive ? '暂停' : t('common.play')"
+                      data-home-fm-play-btn
+                      @click.stop="toggleFmPlay"
+                    >
+                      <Icon
+                        :icon="fmButtonActive ? iconPlayerPauseFilled : iconPlayerPlayFilled"
+                        class="w-4 h-4 text-white"
+                        :class="{ 'translate-x-[1px]': !fmButtonActive }"
+                      />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div v-else class="editorial-poster" :class="card === SHORT_VIDEO_ID ? 'poster-shortvideo' : 'poster-electronic'"
+              :data-home-chart="card" :data-home-shortvideo-poster="card === SHORT_VIDEO_ID ? '' : undefined"
+              :data-home-electronic-poster="card === ELECTRONIC_RANK_ID ? '' : undefined">
+              <img v-if="card === SHORT_VIDEO_ID ? shortVideoHeroCover : cards.chart(card).coverUrl"
+                :src="card === SHORT_VIDEO_ID ? shortVideoHeroCover : cards.chart(card).coverUrl" alt="" class="poster-bg-img" />
+              <div class="poster-scrim" :class="card === SHORT_VIDEO_ID ? 'scrim-shortvideo' : 'scrim-electronic'" />
+              <div class="poster-body">
+                <button type="button" class="electronic-open am-tap" :aria-label="cards.chart(card).name"
+                  @click="openRank(cards.chart(card))">
+                  <span class="inline-flex items-center gap-1 text-[10px] font-bold tracking-wider text-white/85">
+                    <Icon :icon="card === SHORT_VIDEO_ID ? iconFlame : card === ELECTRONIC_RANK_ID ? iconWaveSine : iconTrophy" class="w-3.5 h-3.5" />
+                    {{ card === SHORT_VIDEO_ID ? t('home.shortVideoBadge') : card === ELECTRONIC_RANK_ID ? 'EDM' : cards.chart(card).zone || '排行榜' }}
                   </span>
-                  <button
-                    type="button"
-                    class="poster-play-btn lg-fluid-btn am-tap shrink-0"
-                    :aria-label="dailyPlaying ? '暂停' : t('common.play')"
-                    @click.stop="toggleDailyPlay"
-                  >
-                    <Icon
-                      :icon="dailyPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
-                      class="w-4 h-4 text-white"
-                      :class="{ 'translate-x-[1px]': !dailyPlaying }"
-                    />
-                  </button>
-                </div>
+                  <span class="mt-auto text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ cards.chart(card).name }}</span>
+                  <span class="flex items-center h-[34px] mt-1.5 pr-[42px] text-[12px] text-white/80">
+                    <span class="truncate">{{ subtitle(card) }}</span>
+                  </span>
+                </button>
+                <button type="button" class="poster-play-btn electronic-play lg-fluid-btn am-tap border-0"
+                  :aria-label="rankLoading(card) ? t('common.loading') : fromRank(card) && player.isPlaying ? t('common.pause') : t('common.play')"
+                  :aria-busy="rankLoading(card)" :disabled="rankLoading(card)"
+                  :data-home-shortvideo-play-btn="card === SHORT_VIDEO_ID ? '' : undefined"
+                  :data-home-electronic-play-btn="card === ELECTRONIC_RANK_ID ? '' : undefined"
+                  @click="toggleRank(card)">
+                  <Icon :icon="rankLoading(card) ? iconLoader : fromRank(card) && player.isPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
+                    :class="{ 'animate-spin': rankLoading(card) }" class="w-4 h-4 text-white" />
+                </button>
               </div>
             </div>
-          </div>
-
-          <div
-            class="editorial-poster poster-fm am-tap"
-            role="button"
-            tabindex="0"
-            data-home-fm-poster
-            @click="player.openPersonalFmPlayer()"
-            @keydown.enter.self.prevent="player.openPersonalFmPlayer()"
-            @keydown.space.self.prevent="player.openPersonalFmPlayer()"
-          >
-            <Transition name="fm-cover-fade">
-              <img v-if="fmHeroCover" :key="fmHeroCover" :src="fmHeroCover" alt="" class="poster-bg-img" />
-            </Transition>
-            <div class="poster-scrim scrim-fm" />
-            <div class="poster-body">
-              <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 whitespace-nowrap">
-                <Icon :icon="iconRadio" class="w-3 h-3 shrink-0" />
-                <span class="truncate">{{ t('home.fmLabel') }}</span>
-              </div>
-              <div class="mt-auto">
-                <div class="text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.fmTitle') }}</div>
-                <div class="flex items-center justify-between gap-2 mt-1.5">
-                  <span class="text-[12px] text-white/80 truncate">{{ fmHeroSubtitle }}</span>
-                  <button
-                    type="button"
-                    class="poster-play-btn lg-fluid-btn am-tap shrink-0 border-0"
-                    :aria-label="fmButtonActive ? '暂停' : t('common.play')"
-                    data-home-fm-play-btn
-                    @click.stop="toggleFmPlay"
-                  >
-                    <Icon
-                      :icon="fmButtonActive ? iconPlayerPauseFilled : iconPlayerPlayFilled"
-                      class="w-4 h-4 text-white"
-                      :class="{ 'translate-x-[1px]': !fmButtonActive }"
-                    />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Short-video hits and electronic chart -->
-          <div
-            class="editorial-poster poster-shortvideo am-tap"
-            role="button"
-            tabindex="0"
-            data-home-shortvideo-poster
-            @click="router.push('/short-video-hot')"
-            @keydown.enter.self.prevent="router.push('/short-video-hot')"
-            @keydown.space.self.prevent="router.push('/short-video-hot')"
-          >
-            <img v-if="shortVideoHeroCover" :src="shortVideoHeroCover" alt="" class="poster-bg-img" />
-            <div class="poster-scrim scrim-shortvideo" />
-            <div class="poster-body">
-              <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-white/85 whitespace-nowrap">
-                <Icon :icon="iconFlame" class="w-3 h-3 shrink-0" />
-                <span class="truncate">{{ t('home.shortVideoBadge') }}</span>
-              </div>
-              <div class="mt-auto">
-                <div class="text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.shortVideoTitle') }}</div>
-                <div class="flex items-center justify-between gap-2 mt-1.5">
-                  <span class="text-[12px] text-white/80 truncate">{{ shortVideoHotSubtitle }}</span>
-                  <button
-                    type="button"
-                    class="poster-play-btn lg-fluid-btn am-tap shrink-0 border-0"
-                    :aria-label="shortVideoPlaying ? '暂停' : t('common.play')"
-                    :aria-busy="checkingShortVideo"
-                    data-home-shortvideo-play-btn
-                    @click.stop="toggleShortVideoPlay"
-                  >
-                    <Icon
-                      :icon="checkingShortVideo ? iconLoader : shortVideoPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
-                      class="w-4 h-4 text-white"
-                      :class="{ 'animate-spin': checkingShortVideo, 'translate-x-[1px]': !shortVideoPlaying && !checkingShortVideo }"
-                    />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="editorial-poster poster-electronic" data-home-electronic-poster>
-            <img v-if="electronicChart.coverUrl" :src="electronicChart.coverUrl" alt="" class="poster-bg-img" />
-            <div class="poster-scrim scrim-electronic" />
-            <div class="poster-body">
-              <button
-                type="button"
-                class="electronic-open am-tap"
-                :aria-label="t('home.electronicTitle')"
-                @click="openRank(electronicChart)"
-              >
-                <span class="inline-flex items-center gap-1 text-[10px] font-bold tracking-wider text-white/85">
-                  <Icon :icon="iconWaveSine" class="w-3.5 h-3.5" />
-                  EDM
-                </span>
-                <span class="mt-auto text-[17px] font-bold text-white tracking-tight leading-tight truncate">{{ t('home.electronicTitle') }}</span>
-                <span class="flex items-center h-[34px] mt-1.5 pr-[42px] text-[12px] text-white/80">
-                  <span class="truncate">{{ electronicSubtitle }}</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                class="poster-play-btn electronic-play lg-fluid-btn am-tap border-0"
-                :aria-label="electronicLoading ? t('common.loading') : electronicPlaying ? t('common.pause') : t('common.play')"
-                :aria-busy="electronicLoading"
-                :disabled="electronicLoading"
-                data-home-electronic-play-btn
-                @click="toggleElectronicPlay"
-              >
-                <Icon
-                  :icon="electronicLoading ? iconLoader : electronicPlaying ? iconPlayerPauseFilled : iconPlayerPlayFilled"
-                  :class="{ 'animate-spin': electronicLoading, 'translate-x-[1px]': !electronicPlaying && !electronicLoading }"
-                  class="w-4 h-4 text-white"
-                />
-              </button>
-            </div>
-          </div>
+          </template>
         </div>
       </section>
 
       <HomeFavorites @open="openFavorites" />
+      <HomeMusicLists />
 
       <HomeStations />
 

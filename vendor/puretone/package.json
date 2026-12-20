@@ -1,6 +1,6 @@
 {
   "name": "puretone",
-  "version": "1.1.0",
+  "version": "1.2.6",
   "private": true,
   "description": "MELUNE (听屿) — Minimalist, ad-free, pure on-device open-source Android music player built with Kotlin, Jetpack Media3 & Vue 3.",
   "license": "GPL-3.0-only",

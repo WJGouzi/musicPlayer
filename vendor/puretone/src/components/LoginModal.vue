@@ -15,6 +15,7 @@ import { useDraggableSheet } from '@/composables/useDraggableSheet';
 import { echoSystem } from '@/native/echoSystem';
 import { isDesktopUiMode } from '@/platform/runtime';
 import { extractAccountFromLogin, kugouApi } from '@/services/kugou/kugouEngine';
+import { requiresVerification } from '@/services/kugou/accountProfileHelpers';
 import PureToneMark from './PureToneMark.vue';
 
 const ui = useUiStore();
@@ -29,7 +30,7 @@ const dragSheet = useDraggableSheet({
 
 type LoginMode = 'wechat' | 'sms' | 'password' | 'qr';
 const isDesktop = isDesktopUiMode();
-const mode = ref<LoginMode>(isDesktop ? 'qr' : 'wechat');
+const mode = ref<LoginMode>(isDesktop ? 'qr' : 'sms');
 
 // SMS / Password state
 const mobile = ref('');
@@ -37,6 +38,7 @@ const smsCode = ref('');
 const smsCountdown = ref(0);
 const username = ref('');
 const password = ref('');
+const sending = ref(false);
 const submitting = ref(false);
 const errorMsg = ref('');
 
@@ -77,8 +79,11 @@ watch(
     errorMsg.value = '';
     if (!open) {
       stopAllPolling();
+      smsCode.value = '';
+      password.value = '';
       wxStatusText.value = '';
       wxShowQr.value = false;
+      if (!isDesktop) mode.value = 'sms';
     } else if (mode.value === 'qr') {
       void loadKugouQr();
     }
@@ -100,6 +105,7 @@ watch(mode, (m) => {
 });
 
 async function finishLogin(body: Record<string, any>) {
+  if (!ui.loginModalOpen) return;
   const profile = extractAccountFromLogin(body);
   if (!profile) {
     errorMsg.value = String(body?.error_msg || body?.msg || '登录未返回有效凭证，请重试');
@@ -209,7 +215,14 @@ async function toggleShowWxQr() {
 
 // ---- SMS & Password ----
 
+function loginError(err: any, fallback: string) {
+  if (requiresVerification(err)) return '酷狗要求额外安全验证，请完成验证后重试';
+  const message = err?.body?.error_msg || err?.body?.errmsg || err?.body?.msg;
+  return typeof message === 'string' ? message : fallback;
+}
+
 async function handleSendSms() {
+  if (sending.value || smsCountdown.value > 0) return;
   const num = mobile.value.trim();
   if (!/^1\d{10}$/.test(num)) {
     errorMsg.value = '请输入正确的 11 位手机号';
@@ -218,9 +231,10 @@ async function handleSendSms() {
   echoSystem.haptic('light');
   errorMsg.value = '';
   try {
+    sending.value = true;
     const res = await kugouApi.sendSmsCode(num);
-    if (Number(res?.body?.status) === 0) {
-      errorMsg.value = String(res?.body?.error_msg || res?.body?.data || '验证码发送失败');
+    if (requiresVerification(res) || Number(res?.body?.status) !== 1) {
+      errorMsg.value = loginError(res, '验证码发送失败');
       return;
     }
     ui.showToast('短信验证码已发送');
@@ -234,22 +248,28 @@ async function handleSendSms() {
       }
     }, 1000);
   } catch (e: any) {
-    errorMsg.value = e?.body?.error_msg || e?.message || '发送验证码失败';
+    errorMsg.value = loginError(e, '发送验证码失败，请稍后再试');
+  } finally {
+    sending.value = false;
   }
 }
 
 async function submitSms() {
-  if (!mobile.value.trim() || !smsCode.value.trim()) {
+  if (submitting.value) return;
+  if (!/^1\d{10}$/.test(mobile.value.trim()) || !smsCode.value.trim()) {
     errorMsg.value = '请填写手机号与验证码';
     return;
   }
+  const session = wxSessionSeq;
   submitting.value = true;
   errorMsg.value = '';
   try {
     const res = await kugouApi.loginBySms(mobile.value.trim(), smsCode.value.trim());
+    if (session !== wxSessionSeq) return;
+    if (requiresVerification(res)) throw res;
     await finishLogin(res.body);
   } catch (e: any) {
-    errorMsg.value = e?.body?.error_msg || e?.message || '验证码登录失败';
+    if (session === wxSessionSeq) errorMsg.value = loginError(e, '验证码登录失败');
   } finally {
     submitting.value = false;
   }
@@ -260,13 +280,16 @@ async function submitPassword() {
     errorMsg.value = '请填写酷狗账号与密码';
     return;
   }
+  const session = wxSessionSeq;
   submitting.value = true;
   errorMsg.value = '';
   try {
     const res = await kugouApi.loginByPassword(username.value.trim(), password.value);
+    if (session !== wxSessionSeq) return;
+    if (requiresVerification(res)) throw res;
     await finishLogin(res.body);
   } catch (e: any) {
-    errorMsg.value = e?.body?.error_msg || e?.message || '账号密码登录失败';
+    if (session === wxSessionSeq) errorMsg.value = loginError(e, '账号密码登录失败');
   } finally {
     submitting.value = false;
   }
@@ -276,12 +299,14 @@ async function submitPassword() {
 
 async function loadKugouQr() {
   stopAllPolling();
+  const session = wxSessionSeq;
   qrStatusText.value = '正在生成酷狗登录二维码…';
   qrImg.value = '';
   qrRawBase64.value = '';
   qrUrl.value = '';
   try {
     const qr = await kugouApi.createLoginQr();
+    if (session !== wxSessionSeq) return;
     qrKey.value = qr.key;
     qrImg.value = qr.qrImg;
     qrRawBase64.value = qr.rawBase64;
@@ -291,6 +316,7 @@ async function loadKugouQr() {
       if (!qrKey.value) return;
       try {
         const check = await kugouApi.checkLoginQr(qrKey.value);
+        if (session !== wxSessionSeq) return;
         const st = Number(check?.body?.data?.status ?? 0);
         if (st === 0) {
           qrStatusText.value = '二维码已过期，请点击刷新';
@@ -359,7 +385,7 @@ async function handleOpenKugouH5() {
             <PureToneMark :size="38" />
             <div>
               <h2 class="text-[20px] font-bold tracking-tight text-[var(--text-primary)]">登录酷狗账号</h2>
-              <p class="text-[12px] text-[var(--text-secondary)] mt-0.5">听屿本地直连 · 支持多号独立领 VIP</p>
+              <p class="text-[12px] text-[var(--text-secondary)] mt-0.5">登录后在此设备保持登录，可随时退出</p>
             </div>
           </div>
           <button
@@ -375,9 +401,9 @@ async function handleOpenKugouH5() {
         <div class="grid grid-cols-4 p-1 rounded-2xl bg-[var(--bg-subtle)] mb-5">
           <button
             v-for="tab in [
+              { id: 'sms', label: '验证码' },
               { id: 'wechat', label: '微信' },
               { id: 'qr', label: '酷狗扫码' },
-              { id: 'sms', label: '验证码' },
               { id: 'password', label: '密码' },
             ]"
             :key="tab.id"
@@ -514,7 +540,7 @@ async function handleOpenKugouH5() {
           <div class="rounded-2xl bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)]">
             <input
               v-model="mobile"
-              type="tel"
+              type="tel" autocomplete="tel-national" maxlength="11" aria-label="酷狗手机号"
               inputmode="numeric"
               placeholder="输入 11 位手机号"
               class="am-input"
@@ -524,17 +550,17 @@ async function handleOpenKugouH5() {
                 v-model="smsCode"
                 type="text"
                 inputmode="numeric"
-                placeholder="输入短信验证码"
+                placeholder="输入短信验证码" autocomplete="one-time-code" aria-label="短信验证码"
                 class="am-input flex-1"
               />
               <button
                 type="button"
                 class="px-3.5 h-8 rounded-full text-[13px] font-semibold border-0 am-tap shrink-0"
                 :class="smsCountdown > 0 ? 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]' : 'am-accent-text bg-transparent'"
-                :disabled="smsCountdown > 0"
+                :disabled="sending || submitting || smsCountdown > 0"
                 @click="handleSendSms"
               >
-                {{ smsCountdown > 0 ? `${smsCountdown}s` : '获取验证码' }}
+                {{ sending ? '发送中…' : smsCountdown > 0 ? `${smsCountdown}s` : '获取验证码' }}
               </button>
             </div>
           </div>
@@ -554,7 +580,7 @@ async function handleOpenKugouH5() {
         <form v-else class="space-y-3" @submit.prevent="submitPassword">
           <div class="rounded-2xl bg-[var(--bg-card)] overflow-hidden divide-y divide-[var(--hairline)]">
             <input v-model="username" type="text" placeholder="酷狗账号 / 手机号" class="am-input" />
-            <input v-model="password" type="password" placeholder="密码" class="am-input" />
+            <input v-model="password" type="password" autocomplete="current-password" placeholder="密码" class="am-input" />
           </div>
           <p v-if="errorMsg" class="text-[13px] text-[#ff3b30] px-1">{{ errorMsg }}</p>
           <button

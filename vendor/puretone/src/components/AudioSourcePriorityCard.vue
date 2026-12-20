@@ -163,7 +163,7 @@ function reset() {
       >
         <div class="flex items-center justify-between gap-2 px-0.5">
           <span class="text-[11px] text-[var(--text-secondary)] leading-snug">
-            在指定平台搜索或歌单点播时优先走来源平台，其余按下方顺位自动匹配
+            私人 FM 优先选同版本中音质更高的音源，同音质先选已确认的 VIP 音源，再按下方顺序选择。在指定平台点播时优先使用该平台。
           </span>
           <button
             v-if="isCustomOrder"

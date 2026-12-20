@@ -230,7 +230,9 @@ describe('Immediate anonymous favorite and dislike actions', () => {
     await Promise.all([action, repeated]);
     expect(player.currentSong?.hash).toBe('second');
     expect(player.isSongDisliked(song('second'))).toBe(false);
-    expect(mocks.feedback.mock.calls.map(([request]) => request.action)).toEqual(['garbage', 'play']);
+    expect(mocks.feedback.mock.calls.map(([request]) => [request.songPoolId, request.action])).toEqual([
+      [0, 'garbage'], [0, 'play'], [1, 'login'], [2, 'login'],
+    ]);
     expect(mocks.load).toHaveBeenCalledWith(expect.objectContaining({ hash: 'second', autoPlay: true }));
     expect(mocks.toast).not.toHaveBeenCalled();
     expect(player.queue.some(s => s.hash === 'first')).toBe(false);

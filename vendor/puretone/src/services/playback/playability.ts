@@ -3,6 +3,7 @@ import { echoSystem } from '@/native/echoSystem';
 import { PREPARE_CONCURRENCY, prepareStream, runPool } from './streamPreparation';
 import { getTrackKey } from './trackUtils';
 import {
+  clearKugouStreams,
   isDirectAudioUri,
   isLanNasAudioUri,
   isLocalAudioUri,
@@ -74,6 +75,16 @@ async function hydrateCache(): Promise<void> {
     hydrated = true;
   })();
   return hydratePromise;
+}
+
+// A previous account or a preview-only result can otherwise hide a song for 24 hours.
+export async function resetKugouPlayability(): Promise<void> {
+  clearKugouStreams();
+  await hydrateCache();
+  for (const [key, record] of verdicts) {
+    if (!record.ok) verdicts.delete(key);
+  }
+  schedulePersist();
 }
 
 function schedulePersist(): void {

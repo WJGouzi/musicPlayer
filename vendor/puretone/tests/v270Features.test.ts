@@ -286,8 +286,8 @@ describe('v2.7.0-beta.3 Architecture, Performance & Decoupling', () => {
     expect(ls).toContain('plugins.effectiveLandscapeStages');
 
     const settingsPanel = read('src/components/SettingsTabPanel.vue');
-    expect(settingsPanel).toContain('v-if="landscapeDefaultModeOptions.length > 0"');
-    expect(settingsPanel).toContain('data-landscape-plugin-hint');
+    expect(settingsPanel).not.toContain('v-if="landscapeDefaultModeOptions.length > 0"');
+    expect(settingsPanel).not.toContain('data-landscape-plugin-hint');
 
     const router = read('src/router/index.ts');
     expect(router).toContain("path: '/plugin/:id'");

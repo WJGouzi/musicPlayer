@@ -30,6 +30,7 @@ const props = withDefaults(
 const emit = defineEmits<{ (e: 'scroll', ev: Event): void }>();
 
 const scrollRef = ref<HTMLElement | null>(null);
+defineExpose({ scrollRef });
 const pullPx = ref(0);
 const refreshing = ref(false);
 const settling = ref(false);

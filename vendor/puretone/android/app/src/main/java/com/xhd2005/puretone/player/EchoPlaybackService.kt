@@ -132,6 +132,7 @@ data class QueuedTrackEntry(
     val hash: String = "",
     val albumId: String = "",
     val mixSongId: Long = 0L,
+    val vipCheck: org.json.JSONObject? = null,
 )
 
 data class NativeLyricWord(
@@ -168,7 +169,7 @@ interface PlayerBridgeListener {
     fun onStateChange(isPlaying: Boolean, isBuffering: Boolean, ended: Boolean, trackSeq: Int)
     fun onError(code: String, message: String, trackSeq: Int)
     fun onMediaCommand(command: String, positionMs: Long?)
-    fun onNativeTrackAdvanced(queueIndex: Int, trackSeq: Int)
+    fun onNativeTrackAdvanced(queueIndex: Int, trackSeq: Int, isRecovery: Boolean = false)
     fun onPlaybackRecoveryNeeded(
         reason: String,
         positionMs: Long,
@@ -665,6 +666,30 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     private var currentTrackSeq: Int = 0
+    private val listenClock = ListeningClock()
+    fun playedMs(): Long = listenClock.playedMs(SystemClock.elapsedRealtime())
+
+    // Background playback intentionally does not stream UI ticks. Deliver one
+    // sample at three seconds so short skips and screen-off plays use the same rule.
+    private val playThreshold = Runnable {
+        if (isPlayerReady() && exoPlayer.isPlaying && playedMs() >= 3000L) {
+            bridgeListener?.onTimeUpdate(exoPlayer.currentPosition.coerceAtLeast(0L),
+                exoPlayer.duration.coerceAtLeast(0L), true, currentTrackSeq)
+        }
+    }
+
+    private fun updateListeningClock(playing: Boolean) {
+        mainHandler.removeCallbacks(playThreshold)
+        listenClock.playing(playing, SystemClock.elapsedRealtime())
+        val remaining = 3000L - playedMs()
+        if (playing && remaining > 0L) mainHandler.postDelayed(playThreshold, remaining)
+    }
+
+    private fun beginListeningClock(songId: String, recovery: Boolean = false) {
+        mainHandler.removeCallbacks(playThreshold)
+        listenClock.begin(songId, recovery, SystemClock.elapsedRealtime())
+    }
+
     private var currentMetadata: TrackMetadataPayload? = null
     private var currentArtworkBytes: ByteArray? = null
     private var currentArtworkBitmap: Bitmap? = null
@@ -1958,6 +1983,7 @@ class EchoPlaybackService : MediaLibraryService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (deckIdx != activeDeckIndex) return
+                updateListeningClock(isPlaying)
                 if (isPlaying) {
                     OriginPlayer.schedule(applicationContext)
                     scheduleOriginRefresh()
@@ -2450,6 +2476,7 @@ class EchoPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(playThreshold)
         mainHandler.removeCallbacks(originRefresh)
         mainHandler.removeCallbacks(originAfterUnplug)
         PlaybackFlightRecorder.record(applicationContext, "SERVICE_DESTROY", "seq=$currentTrackSeq")
@@ -2816,17 +2843,45 @@ class EchoPlaybackService : MediaLibraryService() {
      * STATE_ENDED and appends it straight into `exoPlayer`, preventing Media3 from ever leaving
      * foreground or pausing between tracks during screen-off playback.
      */
+    private val fmCursors = ConcurrentHashMap<Int, String>()
+
+    private fun nativeFmPicks(
+        session: NativeKugouSession, catalog: List<NativeCatalogTrack>, favorites: List<NativeCatalogTrack>,
+    ): List<NativeCatalogTrack> {
+        if (session.fmMode == "radio") return emptyList()
+        val mixed = session.fmMode == "normal" && session.fmPoolId == 0
+        val pools = if (mixed) FmRecommendationFilter.poolOrder(catalog) else listOf(session.fmPoolId)
+        for (pool in pools) {
+            val fetched = NativeTrackResolver.fetchNextFmBatch(
+                okHttpClient, session.copy(fmPoolId = pool), catalog.lastOrNull(), fmCursors[pool].orEmpty(),
+            ) { fmCursors[pool] = it }
+            val fresh = freshNativeFmTracks(fetched, catalog, favorites, mixed)
+            if (fresh.isNotEmpty()) return fresh
+        }
+        return emptyList()
+    }
+
     @Synchronized
     private fun freshNativeFmTracks(
-        tracks: List<NativeCatalogTrack>,
-        blocked: List<NativeCatalogTrack>,
+        tracks: List<NativeCatalogTrack>, catalog: List<NativeCatalogTrack>,
+        favorites: List<NativeCatalogTrack>, mixed: Boolean,
     ): List<NativeCatalogTrack> {
         val history = resumePrefs.getStringSet("fm.discovery.history", emptySet()).orEmpty()
-        val fresh = FmRecommendationFilter.fresh(tracks, blocked, history, excludedFmWorks)
-        val nextHistory = LinkedHashSet(history)
-        fresh.forEach { nextHistory.addAll(FmRecommendationFilter.keys(it)) }
-        resumePrefs.edit().putStringSet("fm.discovery.history", nextHistory.toList().takeLast(2400).toSet()).apply()
-        return fresh
+        val orderedKeys = resumePrefs.getString("fm.discovery.ordered", null)
+            ?.lines()?.filter { it.isNotBlank() } ?: history.toList()
+        val blocked = excludedFmWorks
+        val used = orderedKeys.toSet() + blocked.filter { it.startsWith("record:") }.map { it.removePrefix("record:") }
+        val excluded = blocked + orderedKeys.filter { it.startsWith("work:") }.map { it.removePrefix("work:") }
+        val fresh = FmRecommendationFilter.fresh(tracks, catalog + favorites, used, excluded)
+        val picks = if (mixed) FmRecommendationFilter.spread(fresh, catalog).take(3) else fresh
+        if (picks.isEmpty()) return picks
+        val nextHistory = LinkedHashSet(orderedKeys)
+        picks.forEach {
+            nextHistory.addAll(FmRecommendationFilter.keys(it))
+            nextHistory.addAll(FmRecommendationFilter.workKeys(it).map { key -> "work:" + key })
+        }
+        resumePrefs.edit().putString("fm.discovery.ordered", nextHistory.toList().takeLast(3000).joinToString("\n")).apply()
+        return picks
     }
 
     private fun launchProactiveNativeLookahead(expectedSeq: Int, replaceStaleSecond: Boolean) {
@@ -2848,19 +2903,18 @@ class EchoPlaybackService : MediaLibraryService() {
                 (workingCatalog.isEmpty() || curIdx + 3 >= workingCatalog.size) &&
                 sessionSnap.hasValidDeviceIdentity()
             ) {
-                val lastTrack = workingCatalog.lastOrNull()
-                val fetched = NativeTrackResolver.fetchNextFmBatch(okHttpClient, sessionSnap, lastTrack)
-                if (fetched.isNotEmpty()) {
-                    val deduped = freshNativeFmTracks(fetched, workingCatalog + favoritesSnapshot)
-                    if (deduped.isNotEmpty()) {
-                        workingCatalog = workingCatalog + deduped
-                        mainHandler.post {
-                            nativeQueueCatalog.addAll(deduped)
-                            nativeAppendedFmTracks.addAll(deduped)
-                        }
+                val deduped = nativeFmPicks(sessionSnap, workingCatalog, favoritesSnapshot)
+                if (deduped.isNotEmpty()) {
+                    workingCatalog = workingCatalog + deduped
+                    mainHandler.post {
+                        if (currentPlayMode != "fm" || expectedSeq != currentTrackSeq ||
+                            nativeQueueCatalog.lastOrNull()?.id != catalogSnapshot.lastOrNull()?.id) return@post
+                        nativeQueueCatalog.addAll(deduped)
+                        nativeAppendedFmTracks.addAll(deduped)
                     }
                 }
             }
+
             if (workingCatalog.isEmpty()) return@launch
 
             var tries = 0
@@ -2887,11 +2941,12 @@ class EchoPlaybackService : MediaLibraryService() {
                         mediaId = makeUniqueMediaId(expectedSeq + 1, nextIdx, candidateTrack.toMetadataPayload()),
                         queueIndex = nextIdx,
                         url = resolved.url,
-                        headers = emptyMap(),
+                        headers = resolved.headers,
                         metadata = candidateTrack.toMetadataPayload().copy(
                             durationMs = if (resolved.durationMs > 0L) resolved.durationMs else candidateTrack.durationMs,
                         ),
                         cacheKey = resolved.cacheKey,
+                        vipCheck = resolved.vipCheck,
                         resolvedAtMs = System.currentTimeMillis(),
                         songId = candidateTrack.id,
                         hash = candidateTrack.hash,
@@ -2972,13 +3027,14 @@ class EchoPlaybackService : MediaLibraryService() {
                         val nextSeq = currentTrackSeq + 1
                         loadTrack(
                             url = fresh.url,
-                            headers = emptyMap(),
+                            headers = fresh.headers,
                             metadata = fallbackTrack.toMetadataPayload().copy(
                                 durationMs = if (fresh.durationMs > 0L) fresh.durationMs else fallbackTrack.durationMs,
                             ),
                             autoPlay = true,
                             trackSeq = nextSeq,
                             cacheKey = fresh.cacheKey,
+                            vipCheck = fresh.vipCheck,
                             queueIndex = curCatalogIdx,
                             startPositionMs = if (isStartOfTrack) 0L else resumePosMs,
                             isRecovery = true,
@@ -2988,7 +3044,7 @@ class EchoPlaybackService : MediaLibraryService() {
                             albumId = fallbackTrack.albumId,
                             mixSongId = fallbackTrack.mixSongId,
                         )
-                        bridgeListener?.onNativeTrackAdvanced(curCatalogIdx, nextSeq)
+                        bridgeListener?.onNativeTrackAdvanced(curCatalogIdx, nextSeq, isRecovery = true)
                     }
                     return@launch
                 }
@@ -3050,25 +3106,18 @@ class EchoPlaybackService : MediaLibraryService() {
                 (workingCatalog.isEmpty() || baseIdx + 2 >= workingCatalog.size) &&
                 sessionSnap.hasValidDeviceIdentity()
             ) {
-                val lastTrack = workingCatalog.lastOrNull()
-                var fetched = NativeTrackResolver.fetchNextFmBatch(okHttpClient, sessionSnap, lastTrack)
-                if (fetched.isEmpty()) {
-                    // Single transient Doze/network hiccup retry before giving up on continuous marathon playback
-                    try {
-                        kotlinx.coroutines.delay(900L)
-                    } catch (_: Exception) {
-                    }
-                    fetched = NativeTrackResolver.fetchNextFmBatch(okHttpClient, sessionSnap, lastTrack)
+                var deduped = nativeFmPicks(sessionSnap, workingCatalog, favoritesSnapshot)
+                if (deduped.isEmpty() && sessionSnap.fmMode != "radio") {
+                    kotlinx.coroutines.delay(900L)
+                    deduped = nativeFmPicks(sessionSnap, workingCatalog, favoritesSnapshot)
                 }
-                if (fetched.isNotEmpty()) {
-                    val deduped = freshNativeFmTracks(fetched, workingCatalog + favoritesSnapshot)
-                    if (deduped.isNotEmpty()) {
-                        val combined = workingCatalog + deduped
-                        workingCatalog = combined
-                        mainHandler.post {
-                            nativeQueueCatalog.addAll(deduped)
-                            nativeAppendedFmTracks.addAll(deduped)
-                        }
+                if (deduped.isNotEmpty()) {
+                    workingCatalog = workingCatalog + deduped
+                    mainHandler.post {
+                        if (currentPlayMode != "fm" || expectedSeq != currentTrackSeq ||
+                            nativeQueueCatalog.lastOrNull()?.id != catalogSnapshot.lastOrNull()?.id) return@post
+                        nativeQueueCatalog.addAll(deduped)
+                        nativeAppendedFmTracks.addAll(deduped)
                     }
                 }
             }
@@ -3107,11 +3156,12 @@ class EchoPlaybackService : MediaLibraryService() {
                         mediaId = makeUniqueMediaId(expectedSeq + 1, nextIdx, candidateTrack.toMetadataPayload()),
                         queueIndex = nextIdx,
                         url = resolved.url,
-                        headers = emptyMap(),
+                        headers = resolved.headers,
                         metadata = candidateTrack.toMetadataPayload().copy(
                             durationMs = if (resolved.durationMs > 0L) resolved.durationMs else candidateTrack.durationMs,
                         ),
                         cacheKey = resolved.cacheKey,
+                        vipCheck = resolved.vipCheck,
                         resolvedAtMs = System.currentTimeMillis(),
                         songId = candidateTrack.id,
                         hash = candidateTrack.hash,
@@ -3176,13 +3226,14 @@ class EchoPlaybackService : MediaLibraryService() {
                 nativeQueueCursor = queueIndex
                 loadTrack(
                     url = resolved.url,
-                    headers = emptyMap(),
+                    headers = resolved.headers,
                     metadata = track.toMetadataPayload().copy(
                         durationMs = if (resolved.durationMs > 0L) resolved.durationMs else track.durationMs,
                     ),
                     autoPlay = true,
                     trackSeq = nextSeq,
                     cacheKey = resolved.cacheKey,
+                    vipCheck = resolved.vipCheck,
                     queueIndex = queueIndex,
                     startPositionMs = resumePosMs,
                     isRecovery = isRecovery,
@@ -3192,7 +3243,7 @@ class EchoPlaybackService : MediaLibraryService() {
                     albumId = track.albumId,
                     mixSongId = track.mixSongId,
                 )
-                bridgeListener?.onNativeTrackAdvanced(queueIndex, nextSeq)
+                bridgeListener?.onNativeTrackAdvanced(queueIndex, nextSeq, isRecovery)
             }
         }
     }
@@ -3218,7 +3269,9 @@ class EchoPlaybackService : MediaLibraryService() {
                 val refreshed = if (resolved != null && resolved.url.isNotBlank()) {
                     staleEntry.copy(
                         url = resolved.url,
+                        headers = resolved.headers,
                         cacheKey = resolved.cacheKey ?: staleEntry.cacheKey,
+                        vipCheck = resolved.vipCheck,
                         resolvedAtMs = System.currentTimeMillis(),
                     )
                 } else {
@@ -3631,6 +3684,8 @@ class EchoPlaybackService : MediaLibraryService() {
         if (cachedBytes == null && !incomingEntry.metadata.coverUrl.isNullOrBlank()) {
             fetchAndApplyArtwork(incomingEntry.metadata.coverUrl, newSeq, incomingEntry.metadata)
         }
+        beginListeningClock(incomingEntry.songId)
+        updateListeningClock(exoPlayer.isPlaying)
         bridgeListener?.onNativeTrackAdvanced(incomingEntry.queueIndex, newSeq)
     }
 
@@ -3721,6 +3776,8 @@ class EchoPlaybackService : MediaLibraryService() {
         if (cachedBytes == null && !matched.metadata.coverUrl.isNullOrBlank()) {
             fetchAndApplyArtwork(matched.metadata.coverUrl, newSeq, matched.metadata)
         }
+        beginListeningClock(matched.songId)
+        updateListeningClock(exoPlayer.isPlaying)
         bridgeListener?.onNativeTrackAdvanced(matched.queueIndex, newSeq)
     }
 
@@ -3789,6 +3846,7 @@ class EchoPlaybackService : MediaLibraryService() {
         hash: String = "",
         albumId: String = "",
         mixSongId: Long = 0L,
+        vipCheck: org.json.JSONObject? = null,
     ) {
         mainHandler.post {
             if (!isPlayerReady()) return@post
@@ -3826,6 +3884,7 @@ class EchoPlaybackService : MediaLibraryService() {
                     }
                 }
                 currentTrackSeq = trackSeq
+                beginListeningClock(songId, isCurrentLoadRecovery)
                 lastTrackChangedAt = System.currentTimeMillis()
                 currentMetadata = metadata
                 currentLiveLyric = ""
@@ -3851,6 +3910,7 @@ class EchoPlaybackService : MediaLibraryService() {
                     url = url,
                     headers = headers,
                     metadata = metadata,
+                    vipCheck = vipCheck,
                     cacheKey = cacheKey,
                     variantId = cleanVariantId,
                     audioTrackIndex = audioTrackIndex,
@@ -3913,6 +3973,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 }
             } finally {
                 isExplicitLoading = false
+                updateListeningClock(exoPlayer.isPlaying)
             }
 
             forceRefreshNotification()
@@ -4011,6 +4072,7 @@ class EchoPlaybackService : MediaLibraryService() {
                     }
                 }
                 currentTrackSeq = trackSeq
+                beginListeningClock(songId, isCurrentLoadRecovery)
                 lastTrackChangedAt = System.currentTimeMillis()
                 currentMetadata = metadata
                 currentLiveLyric = ""
@@ -4090,6 +4152,7 @@ class EchoPlaybackService : MediaLibraryService() {
                 )
             } finally {
                 isExplicitLoading = false
+                updateListeningClock(exoPlayer.isPlaying)
             }
 
             forceRefreshNotification()
@@ -5454,6 +5517,8 @@ class EchoPlaybackService : MediaLibraryService() {
         if (cachedBytes == null && !targetEntry.metadata.coverUrl.isNullOrBlank()) {
             fetchAndApplyArtwork(targetEntry.metadata.coverUrl, newSeq, targetEntry.metadata)
         }
+        beginListeningClock(targetEntry.songId)
+        updateListeningClock(exoPlayer.isPlaying)
         bridgeListener?.onNativeTrackAdvanced(targetEntry.queueIndex, newSeq)
     }
 
@@ -5520,6 +5585,12 @@ class EchoPlaybackService : MediaLibraryService() {
         val curSongId = activeEntry?.songId.orEmpty().ifBlank {
             nativeQueueCatalog.getOrNull(curQueueIdx)?.id.orEmpty()
         }
+        // Never infer playback from the upcoming queue or its nominal duration.
+        val source = activeEntry?.vipCheck?.takeIf {
+            isPlayerReady() && exoPlayer.isPlaying && exoPlayer.duration > 0L &&
+                exoPlayer.currentMediaItem?.mediaId == activeEntry.mediaId &&
+                activeEntry.variantId.isBlank() && !isTrackVariantActiveForCurrentTrack()
+        }
         return mapOf(
             "isPlaying" to isPlaying,
             "isBuffering" to isBuffering,
@@ -5531,6 +5602,9 @@ class EchoPlaybackService : MediaLibraryService() {
             "trackSeq" to currentTrackSeq,
             "currentQueueIndex" to curQueueIdx,
             "currentSongId" to curSongId,
+            "playedMs" to playedMs(),
+            "isRecovery" to isCurrentLoadRecovery,
+            "vipCheck" to (source ?: org.json.JSONObject.NULL),
             "hasNativeAppendedFmTracks" to nativeAppendedFmTracks.isNotEmpty(),
         )
     }

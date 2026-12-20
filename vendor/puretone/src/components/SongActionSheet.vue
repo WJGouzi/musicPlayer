@@ -69,11 +69,14 @@ const songOffsetKey = computed(() => {
   return s ? (s.hash ? s.hash.toLowerCase() : s.id) : '';
 });
 const currentLyricOffsetMs = computed(() => settings.getLyricOffset(songOffsetKey.value));
+const lyricSource = computed(() => ({
+  'kugou-krc': '酷狗逐字', 'kugou-lrc': '酷狗', netease: '网易云', lrclib: 'LRCLIB', none: '',
+})[player.lyrics.source]);
 const lyricOffsetBadge = computed(() => {
   const ms = currentLyricOffsetMs.value;
   if (ms === 0) return '0.0s';
   const sec = (ms / 1000).toFixed(1);
-  return ms > 0 ? `提前 +${sec}s` : `延后 ${sec}s`;
+  return ms > 0 ? `提前 ${sec}s` : `延后 ${Math.abs(ms / 1000).toFixed(1)}s`;
 });
 
 function nudgeLyricOffset(deltaMs: number) {
@@ -317,6 +320,58 @@ onUnmounted(cancelCopy);
               </button>
             </div>
 
+            <!-- Remove from the current playlist only. -->
+            <div
+              v-if="canRemoveFromPlaylist"
+              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden shadow-xs"
+            >
+              <button
+                type="button"
+                class="sheet-item am-tap text-[#ff3b30]"
+                @click="removeFromCurrentPlaylist"
+              >
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <span class="sas-row-icon bg-[#ff3b30]/12 text-[#ff3b30]">
+                    <Icon :icon="iconTrash" class="w-4 h-4" />
+                  </span>
+                  <span class="truncate font-semibold text-[#ff3b30]">{{ t('song.removeFromPlaylist') }}</span>
+                </span>
+                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[#ff3b30]/60 shrink-0" />
+              </button>
+            </div>
+
+            <section v-if="isCurrentPlayingSong" data-action-lyric-offset
+              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3 shadow-xs">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="sas-row-icon bg-[#0ea5e9]/12 text-[#0284c7]">
+                    <Icon :icon="iconClock" class="w-3.5 h-3.5" />
+                  </span>
+                  <span class="text-[13px] font-semibold text-[var(--text-primary)]">歌词校准</span>
+                  <span class="truncate text-[11px] text-[var(--text-secondary)]">{{ lyricSource }}</span>
+                </div>
+                <button type="button" data-change-lyrics :disabled="player.lyricsLoading || player.switchingLyrics"
+                  class="shrink-0 text-[12px] font-semibold am-accent-text bg-transparent border-0 am-tap py-1.5"
+                  @click="player.changeLyrics()">
+                  {{ player.lyricsLoading || player.switchingLyrics ? '匹配中…' : lyricSource ? '换一版歌词' : '重新找歌词' }}
+                </button>
+              </div>
+              <div class="flex items-center justify-between mt-2 mb-1.5 text-[11px] text-[var(--text-secondary)]">
+                <span>歌词偏早，延后</span>
+                <span class="font-semibold tabular-nums" :class="{ 'am-accent-text': currentLyricOffsetMs }">{{ lyricOffsetBadge }}</span>
+                <span>歌词偏晚，提前</span>
+              </div>
+              <div class="grid grid-cols-5 gap-1.5">
+                <button v-for="delta in [-500, -100, 0, 100, 500]" :key="delta" type="button"
+                  :aria-label="delta ? (delta > 0 ? '歌词提前' : '歌词延后') + Math.abs(delta / 1000) + '秒' : '歌词偏移归零'"
+                  class="h-9 rounded-xl text-[12px] font-semibold border-0 tabular-nums am-tap"
+                  :class="!delta && currentLyricOffsetMs ? 'am-accent-bg text-[var(--accent-fg)]' : 'bg-[var(--bg-subtle)] text-[var(--text-primary)]'"
+                  @click="delta ? nudgeLyricOffset(delta) : resetLyricOffset()">
+                  {{ delta ? (delta > 0 ? '+' : '') + delta / 1000 + 's' : '归零' }}
+                </button>
+              </div>
+            </section>
+
             <SongDetails :song="song">
             <!-- Playback Speed + Sleep Timer Dual Controls Card -->
             <div class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3.5 shadow-xs space-y-3.5">
@@ -417,89 +472,6 @@ onUnmounted(cancelCopy);
               </button>
             </div>
 
-            <!-- Context-Aware Remove From Current Self-Created Playlist -->
-            <div
-              v-if="canRemoveFromPlaylist"
-              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] overflow-hidden shadow-xs"
-            >
-              <button
-                type="button"
-                class="sheet-item am-tap text-[#ff3b30]"
-                @click="removeFromCurrentPlaylist"
-              >
-                <span class="flex items-center gap-2.5 min-w-0">
-                  <span class="sas-row-icon bg-[#ff3b30]/12 text-[#ff3b30]">
-                    <Icon :icon="iconTrash" class="w-4 h-4" />
-                  </span>
-                  <span class="truncate font-semibold text-[#ff3b30]">{{ t('song.removeFromPlaylist') }}</span>
-                </span>
-                <Icon :icon="iconChevronRight" class="w-4 h-4 text-[#ff3b30]/60 shrink-0" />
-              </button>
-            </div>
-
-            <!-- Tucked Lyric Timing Offset Adjuster (Current Playing Song Only) -->
-            <div
-              v-if="isCurrentPlayingSong"
-              data-action-lyric-offset
-              class="rounded-[20px] bg-[var(--bg-card)] border border-[var(--hairline)] px-4 py-3.5 shadow-xs space-y-2.5"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
-                  <span class="sas-row-icon bg-[#0ea5e9]/12 text-[#0284c7]">
-                    <Icon :icon="iconClock" class="w-3.5 h-3.5" />
-                  </span>
-                  <span>{{ t('np.lyricOffset') }}</span>
-                </div>
-                <span
-                  class="text-[12px] font-semibold tabular-nums"
-                  :class="currentLyricOffsetMs !== 0 ? 'am-accent-text' : 'text-[var(--text-secondary)]'"
-                >
-                  {{ lyricOffsetBadge }}
-                </span>
-              </div>
-              <div class="grid grid-cols-5 gap-1.5">
-                <button
-                  type="button"
-                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
-                  @click="nudgeLyricOffset(-1000)"
-                >
-                  -1s
-                </button>
-                <button
-                  type="button"
-                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
-                  @click="nudgeLyricOffset(-500)"
-                >
-                  -0.5s
-                </button>
-                <button
-                  type="button"
-                  class="h-8 rounded-xl text-[11.5px] font-semibold border-0 am-tap"
-                  :class="
-                    currentLyricOffsetMs !== 0
-                      ? 'am-accent-bg text-[var(--accent-fg)] shadow-xs'
-                      : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                  "
-                  @click="resetLyricOffset"
-                >
-                  归零
-                </button>
-                <button
-                  type="button"
-                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
-                  @click="nudgeLyricOffset(500)"
-                >
-                  +0.5s
-                </button>
-                <button
-                  type="button"
-                  class="h-8 rounded-xl bg-[var(--bg-subtle)] text-[11.5px] font-semibold text-[var(--text-primary)] border-0 tabular-nums am-tap"
-                  @click="nudgeLyricOffset(1000)"
-                >
-                  +1s
-                </button>
-              </div>
-            </div>
             </SongDetails>
           </div>
         </div>

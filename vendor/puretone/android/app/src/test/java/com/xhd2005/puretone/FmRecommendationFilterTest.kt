@@ -74,4 +74,35 @@ class FmRecommendationFilterTest {
         assertEquals(listOf("minute", "full", "unknown"),
             FmRecommendationFilter.fresh(tracks, emptyList()).map { it.hash })
     }
+
+    @Test
+    fun blocksAliasesAndNewVersionLabelsWithoutBlockingRealTitles() {
+        val versions = listOf("海岸·合唱版", "海岸 - 吉他弹唱", "海岸｜治愈版", "海岸粤语版",
+            "灶门炭治郎之歌", "改名曲目（原曲《海岸》）", "我的吉他")
+        val input = versions.mapIndexed { i, name -> track("h$i", name, "歌手$i") } +
+            track("alias", "另一首").copy(originalTitle = "海岸")
+        val excluded = listOf(track("liked", "海岸"), track("heard", "竈門炭治郎のうた (灶门炭治郎之歌)"))
+        assertEquals(listOf("我的吉他"), FmRecommendationFilter.fresh(input, excluded).map { it.title })
+    }
+
+    @Test
+    fun choosesUnderrepresentedPoolsAndSpreadsArtistsAcrossRefills() {
+        val preceding = listOf(track("x", "起点", "甲 / 乙").copy(fmLane = "taste"))
+        assertEquals(listOf(1, 2, 0), FmRecommendationFilter.poolOrder(preceding))
+        val next = listOf(track("a", "一", "甲"), track("b", "二", "丙"), track("c", "三", "丁"))
+        assertEquals(listOf("b", "c", "a"), FmRecommendationFilter.spread(next, preceding).map { it.id })
+    }
+
+    @Test
+    fun handsPreparedExternalStreamAndHeadersToAndroidOnlyUntilExpiry() {
+        val session = com.xhd2005.puretone.player.NativeKugouSession()
+        val resolver = com.xhd2005.puretone.player.NativeTrackResolver
+        val client = okhttp3.OkHttpClient()
+        val pluginTrack = track("").copy(id = "ncm_1", resolvedUrl = "https://example.invalid/fm",
+            externalExpiresAt = System.currentTimeMillis() + 10000L, externalHeaders = mapOf("Referer" to "test"))
+        val stream = resolver.resolveFreshTrackUrl(client, pluginTrack, session)
+        assertEquals(pluginTrack.resolvedUrl, stream?.url)
+        assertEquals("test", stream?.headers?.get("Referer"))
+        assertEquals(null, resolver.resolveFreshTrackUrl(client, pluginTrack.copy(externalExpiresAt = 0L), session))
+    }
 }

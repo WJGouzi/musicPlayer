@@ -44,6 +44,12 @@ data class NativeCatalogTrack(
     val mixSongId: Long = 0L,
     val resolvedUrl: String = "",
     val queuedByUser: Boolean = false,
+    val originalTitle: String = "",
+    val fmLane: String = "",
+    val externalExpiresAt: Long = 0L,
+    val externalHeaders: Map<String, String> = emptyMap(),
+    val externalCacheKey: String? = null,
+    val externalVipCheck: JSONObject? = null,
 ) {
     fun toMetadataPayload(): TrackMetadataPayload = TrackMetadataPayload(
         title = title.ifBlank { "未知歌曲" },
@@ -60,6 +66,8 @@ data class ResolvedNativeStream(
     val cacheKey: String?,
     val durationMs: Long,
     val isTrial: Boolean,
+    val headers: Map<String, String> = emptyMap(),
+    val vipCheck: JSONObject? = null,
 )
 
 /**
@@ -252,6 +260,18 @@ object NativeTrackResolver {
         appContext: Context? = null,
         allowTrial: Boolean = false,
     ): ResolvedNativeStream? {
+        if (track.externalExpiresAt > System.currentTimeMillis() &&
+            (track.resolvedUrl.startsWith("https://") || track.resolvedUrl.startsWith("http://"))) {
+            return ResolvedNativeStream(track.resolvedUrl, session.quality, track.externalCacheKey,
+                track.durationMs, false, track.externalHeaders,
+                track.externalVipCheck?.takeIf { proof ->
+                    proof.optString("version") == "netease" ||
+                        (proof.optInt("version") in 5..6 && session.userid.isNotBlank() &&
+                            proof.optString("userid") == session.userid && session.token.isNotBlank() &&
+                            proof.optString("hash").isNotBlank() &&
+                            proof.optString("quality") in setOf("128", "320", "flac", "high"))
+                })
+        }
         // 0a. Local content:// or file:// URIs resolve at 0ms offline without network
         val directLocal = track.resolvedUrl.trim()
         if (EchoPlaybackService.isLocalAudioUri(directLocal)) {
@@ -539,6 +559,46 @@ object NativeTrackResolver {
         }
     }
 
+    // A candidate only. The UI independently checks the live player, membership and guest rights.
+    internal fun withOfficialSource(
+        stream: ResolvedNativeStream, raw: String, hash: String, session: NativeKugouSession, version: Int,
+    ): ResolvedNativeStream {
+        if (stream.isTrial || session.userid.isBlank() || session.token.isBlank() || hash.isBlank()) return stream
+        val check = runCatching {
+            val root = JSONObject(raw)
+            val item = root.optJSONArray("data")?.optJSONObject(0) ?: root.optJSONObject("data") ?: root
+            if (root.optInt("status", item.optInt("status")) != 1) return stream
+            for (node in listOf(root, item)) {
+                if (node.optInt("error_code") != 0 || node.optInt("errcode") != 0 ||
+                    node.optInt("is_buy") == 1 || node.optInt("is_purchased") == 1 ||
+                    node.optInt("priv_status") == 10 || node.optInt("is_free_part") == 1 ||
+                    node.optInt("is_try_listen") == 1 || node.optInt("free_part") == 1 ||
+                    (node.optJSONArray("fail_process")?.length() ?: 0) > 0) return stream
+            }
+            val returned = item.optString("hash").ifBlank { root.optString("hash") }
+            if (returned.isNotBlank() && !returned.equals(hash, true)) return stream
+            val urls = item.optJSONArray("url") ?: root.optJSONArray("url")
+            val index = listOf("128", "320", "flac", "high").indexOf(stream.quality)
+            if (index < 0 || (version == 6 && urls != null && urls.length() > 1 &&
+                    urls.optString(index) != stream.url)) return stream
+            val proof = JSONObject().put("userid", session.userid).put("hash", hash)
+                .put("quality", stream.quality).put("version", version)
+            if (stream.quality == "128") {
+                val tracker = item.optJSONObject("tracker_through") ?: return stream
+                if (version != 5 || returned.isBlank() || item.optInt("priv_status") != 1 ||
+                    tracker.optInt("musicpack_advance") != 1 || tracker.optInt("identity_block", -1) != 0 ||
+                    tracker.optInt("all_quality_free", -1) != 0 || item.optInt("fail_process") != 0 ||
+                    item.optJSONObject("trans_param")?.optInt("is_free_part") == 1) return stream
+                val matches = if (urls == null) item.optString("url") == stream.url
+                    else (0 until urls.length()).any { urls.optString(it) == stream.url }
+                if (!matches) return stream
+                proof.put("musicPackage", true)
+            }
+            proof
+        }.getOrNull()
+        return stream.copy(vipCheck = check)
+    }
+
     private fun requestV5TrackUrl(
         client: OkHttpClient,
         track: NativeCatalogTrack,
@@ -601,7 +661,9 @@ object NativeTrackResolver {
                 .build()
 
             val raw = executeWithTransientRetry(client, req, maxRetries = 2) ?: return null
-            parseV5UrlResponse(raw, track, quality.ifBlank { "128" })
+            val stream = parseV5UrlResponse(raw, track, quality.ifBlank { "128" }) ?: return null
+            if (ppageIdOverride != null || quality.isBlank()) stream
+            else withOfficialSource(stream, raw, cleanHash, session, 5)
         } catch (_: Exception) {
             null
         }
@@ -630,7 +692,7 @@ object NativeTrackResolver {
                 put(
                     "resource",
                     JSONObject().apply {
-                        if (track.mixSongId > 0L) put("album_audio_id", track.mixSongId)
+                        if (track.mixSongId > 0L) put("album_audio_id", track.mixSongId.toString())
                         put("collect_list_id", "3")
                         put("collect_time", nowMs)
                         put("hash", cleanHash)
@@ -658,7 +720,7 @@ object NativeTrackResolver {
                     },
                 )
                 put("userid", userid)
-                put("vip", if (session.vipType > 0) session.vipType else if (session.vipToken.isNotBlank()) 6 else 0)
+                put("vip", session.vipType.coerceAtLeast(0))
             }
             val bodyStr = bodyJson.toString()
 
@@ -691,10 +753,41 @@ object NativeTrackResolver {
                 .build()
 
             val raw = executeWithTransientRetry(client, req, maxRetries = 1) ?: return null
-            parseV6PrivUrlResponse(raw, track, preferredQuality.ifBlank { "128" })
+            val quality = preferredQuality.ifBlank { "128" }
+            val selected = selectV6Tier(raw, cleanHash, quality) ?: return null
+            val stream = parseV6PrivUrlResponse(selected, track, quality) ?: return null
+            withOfficialSource(stream, selected, cleanHash, session, 6)
         } catch (_: Exception) {
             null
         }
+    }
+
+    // Do not let the legacy URL scanner pick a preview or a different tier
+    // from a nested v6 result when the app is playing in the background.
+    internal fun selectV6Tier(raw: String, hash: String, quality: String): String? {
+        val root = JSONObject(raw)
+        val parent = root.optJSONArray("data")?.optJSONObject(0) ?: root.optJSONObject("data") ?: return raw
+        val tiers = parent.optJSONArray("relate_goods") ?: return raw
+        if (parent.has("url") || root.has("url")) return raw
+        if (root.optInt("status") != 1 || parent.optInt("_errno") != 0 || hash.isBlank()) return null
+        for (i in 0 until tiers.length()) {
+            val tier = tiers.optJSONObject(i) ?: continue
+            if (tier.optString("quality") != quality || !tier.optString("hash").equals(hash, true)) continue
+            val info = tier.optJSONObject("info") ?: return null
+            if (tier.optInt("status") != 1 || tier.optInt("fail_process", -1) != 0 ||
+                tier.optInt("_errno") != 0 || info.optInt("tracker_status") != 1 ||
+                info.optString("tracker_type") != "full") return null
+            val urls = info.optJSONArray("tracker_url") ?: return null
+            val url = (0 until urls.length()).map { urls.optString(it) }.firstOrNull {
+                it.startsWith("https://") || it.startsWith("http://")
+            } ?: return null
+            for (flag in listOf("is_buy", "is_purchased")) {
+                if (parent.optInt(flag) == 1) tier.put(flag, 1)
+            }
+            tier.put("url", JSONArray().put(url))
+            return root.put("data", JSONArray().put(tier)).toString()
+        }
+        return null
     }
 
     /**
@@ -827,6 +920,8 @@ object NativeTrackResolver {
         client: OkHttpClient,
         session: NativeKugouSession,
         lastTrack: NativeCatalogTrack? = null,
+        markList: String = "",
+        updateCursor: (String) -> Unit = {},
     ): List<NativeCatalogTrack> {
         if (!session.hasValidDeviceIdentity()) return emptyList()
         if (session.fmMode == "radio") return emptyList()
@@ -854,6 +949,8 @@ object NativeTrackResolver {
                 put("platform", "ios")
                 put("area_code", 1)
                 put("remain_songcnt", 1)
+                put("mark_list", markList)
+                put("playlist_ver", 2)
                 put("clientver", LITE_CLIENTVER.toInt())
                 put("is_overplay", 0)
                 put("mode", mode)
@@ -901,7 +998,9 @@ object NativeTrackResolver {
                 .build()
 
             val raw = executeWithTransientRetry(client, req, maxRetries = 2) ?: return emptyList()
-            parsePersonalFmResponse(raw)
+            JSONObject(raw).optJSONObject("data")?.optString("mark_list")?.takeIf { it.isNotBlank() }?.let(updateCursor)
+            val lane = when (session.fmPoolId) { 1 -> "style"; 2 -> "explore"; else -> "taste" }
+            parsePersonalFmResponse(raw).map { it.copy(fmLane = lane) }
         } catch (_: Exception) {
             emptyList()
         }
@@ -954,6 +1053,7 @@ object NativeTrackResolver {
                 out.add(
                     NativeCatalogTrack(
                         id = "kg_${hash.lowercase()}",
+                        originalTitle = item.optString("ori_audio_name", "").removePrefix("$rawArtist - "),
                         hash = hash,
                         hash320 = item.optString("hash_320", "").trim().ifEmpty { item.optString("320hash", "").trim() },
                         hashFlac = item.optString("hash_flac", "").trim().ifEmpty { item.optString("sqhash", "").trim() },

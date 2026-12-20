@@ -66,8 +66,8 @@ const buildQualityVip = (hash, albumId, albumAudioId, resource, qualities, isLit
     const exists = Boolean(relateItem);
     // 是否需要会员/付费：以上游 privilege 为准（0 表示免费）
     const neesuvip = exists && relateItem.privilege !== 0;
-    // 概念版「免费听」：付费/会员歌曲下，非 VIP 用户仍可获取标准音质（仅概念版生效）
-    const freeListen = isLite && quality === '128' && neesuvip;
+    // 标准档也可能要求畅听会员。仅采用上游明确的免费标记，实播还要按文件核验。
+    const freeListen = isLite && exists && Number(relateItem.free_listen) === 1;
     // 是否可免 VIP 获取：免费歌曲的可播音质，或概念版免费听拿到的标准音质
     const obtainable = freeListen || (exists && !neesuvip && relateItem.status !== 0);
     // 128/320 优先用 ogg 版本（概念版实际播放的资源）

@@ -1,4 +1,5 @@
 import '@/polyfills/setupGlobals';
+import { selectPrivTier } from './privUrl';
 import { Buffer } from 'buffer';
 import CryptoJS from 'crypto-js';
 import { nativeHttpRequest } from '@/native/echoHttp';
@@ -35,6 +36,7 @@ type KugouModuleFn = (params: Record<string, unknown>, useAxios: (cfg: Record<st
 export interface KugouApiResponse {
   status: number;
   body: Record<string, any>;
+  playbackUserId?: string;
   cookie?: string[];
   headers?: Record<string, string>;
 }
@@ -514,14 +516,14 @@ const moduleLoaders: Record<string, () => Promise<{ default?: KugouModuleFn } | 
       const userid = Number(params?.userid || cookie.userid || '0') || 0;
       const dfid = String(params?.dfid || cookie.dfid || util.randomString(24));
       const rawVipType = Number(cookie.vip_type || params?.vipType || 0) || 0;
-      const vip_type = rawVipType > 0 ? rawVipType : vip_token ? 6 : 0;
+      const vip_type = rawVipType > 0 ? rawVipType : 0;
 
       const dataMap = {
         area_code: '1',
         behavior: 'play',
         qualities: ['128', '320', 'flac', 'high', 'multitrack', 'viper_atmos', 'viper_tape', 'viper_clear', 'super'],
         resource: {
-          album_audio_id: params.album_audio_id,
+          album_audio_id: params.album_audio_id ? String(params.album_audio_id) : undefined,
           collect_list_id: '3',
           collect_time: clienttime_ms,
           hash: params.hash,
@@ -847,6 +849,11 @@ export function isKugouAuthExpiredResponse(res: { status?: number; body?: any; r
 }
 
 let authExpiredHandler: ((reason?: string) => void) | null = null;
+type RenewalHandler = (userid: string, token: string) => Promise<boolean>;
+let renewalHandler: RenewalHandler | null = null;
+export function setKugouRenewalHandler(handler: RenewalHandler | null): void {
+  renewalHandler = handler;
+}
 export function setKugouAuthExpiredHandler(handler: ((reason?: string) => void) | null): void {
   authExpiredHandler = handler;
 }
@@ -955,6 +962,7 @@ async function callCloudlistWithSelfHeal(
   params: Record<string, unknown>,
 ): Promise<KugouApiResponse> {
   await initKugouEngine();
+  const owner = activeAuth;
   if (!deviceIdentity?.dfid || deviceIdentity.dfid === '-') {
     await forceRefreshDeviceIdentity();
   }
@@ -970,24 +978,18 @@ async function callCloudlistWithSelfHeal(
     try {
       if (!deviceIdentity?.dfid || deviceIdentity.dfid === '-' || info.code === 20028 || info.code === 20017 || info.code === 20018) {
         await forceRefreshDeviceIdentity();
-        if (authExpired && activeAuth?.token && activeAuth?.userid) {
-          const refreshRes = await callKugouRoute(
-            '/login/token',
-            { token: activeAuth.token, userid: activeAuth.userid },
-            { authOverride: activeAuth, skipVerification: true },
-          ).catch(() => null);
-          const refreshedToken = String(refreshRes?.body?.data?.token || '').trim();
-          if (refreshedToken) {
-            activeAuth = { ...activeAuth, token: refreshedToken };
-          }
+        if (authExpired && owner?.token && owner.userid && activeAuth?.token === owner.token) {
+          // Rotate login, t1 and the optional VIP grant together through the account store.
+          await renewalHandler?.(owner.userid, owner.token);
         }
+        if (activeAuth?.userid !== owner?.userid) throw firstErr;
         retried = true;
         const retryRes = await callKugouRoute(route, params);
         notifyIfAuthExpired(retryRes);
         return retryRes;
       }
     } catch (retryErr: any) {
-      notifyIfAuthExpired(retryErr);
+      if (activeAuth?.userid === owner?.userid) notifyIfAuthExpired(retryErr);
       throw retryErr;
     }
     if (!retried) {
@@ -1130,6 +1132,12 @@ export async function callKugouRoute(
 
   const execute = async (): Promise<KugouApiResponse> => {
     const res = await modFn!(queryParams, useAxios);
+    if (normalizedRoute === '/song/url/new' && res.body) {
+      res.body = selectPrivTier(res.body, String(params.hash || ''), String(params.quality || '128'));
+    }
+    if (auth?.token && (normalizedRoute === '/song/url' || normalizedRoute === '/song/url/new')) {
+      res.playbackUserId = auth.userid;
+    }
     // Capture updated dfid if returned in cookie
     if (Array.isArray(res?.cookie)) {
       for (const c of res.cookie) {
@@ -1468,6 +1476,11 @@ export function normalizeSong(raw: Record<string, any>): Song {
 
   return {
     id: String(mixSongId || hash || `${artist}-${title}`),
+    originalTitle: typeof raw.ori_audio_name === 'string' && raw.ori_audio_name !== title
+      ? cleanSongTitleAndArtist(raw.ori_audio_name, artist).title : undefined,
+    genre: typeof raw.genre === 'string' ? raw.genre : undefined,
+    language: typeof raw.language === 'string' ? raw.language : undefined,
+    releaseYear: Number(String(raw.publish_date || raw.publish_time || '').match(/^(?:19|20)\d{2}(?=-|\/|$)/)?.[0]) || undefined,
     hash,
     hash320: hash320 || undefined,
     hashFlac: hashFlac || undefined,
@@ -1771,7 +1784,7 @@ export const kugouApi = {
   async getBatchUnionVipInfo(userid: string, authOverride?: { token: string; userid: string }) {
     return callKugouRoute(
       '/v2/batch_union_vipinfo',
-      { useridlist: [Number(userid)], busi_type: 'concept', get_type: '2' },
+      { useridlist: [Number(userid)], busi_type: 'concept', get_type: '2', clientappid: '3116' },
       { authOverride },
     );
   },
@@ -3280,11 +3293,12 @@ export const kugouApi = {
       });
   },
 
-  async searchLyric(keyword: string, hash: string, durationMs?: number) {
+  async searchLyric(keyword: string, hash: string, durationMs?: number, albumAudioId?: number) {
     return callKugouRoute('/search/lyric', {
       keywords: keyword,
       hash,
-      timelength: durationMs || undefined,
+      duration: durationMs || undefined,
+      album_audio_id: albumAudioId || undefined,
     });
   },
 

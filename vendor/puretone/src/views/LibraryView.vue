@@ -396,7 +396,7 @@ watch(() => accounts.activeAccount?.userid, () => void playlistsStore.fetchPlayl
                 我的音乐云盘
               </div>
               <div class="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
-                {{ accounts.isLoggedIn ? '酷狗私有云曲库 · 跨端同步流式播放' : '当前版本已关闭账号登录入口' }}
+                {{ accounts.isLoggedIn ? '酷狗私有云曲库 · 跨端同步流式播放' : '登录酷狗账号后同步音乐云盘' }}
               </div>
             </div>
           </div>

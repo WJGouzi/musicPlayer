@@ -393,6 +393,8 @@ class PureTonePluginUnitTest {
 
         // EchoSystemPlugin Keystore sensitivity & APK update mirror policy
         assertTrue(EchoSystemPlugin.isSensitiveKvKey("accounts.v1"))
+        assertTrue(EchoSystemPlugin.isSensitiveKvKey("ext.data.melune-netease-cloud:ncm.auth.v1"))
+        assertFalse(EchoSystemPlugin.isSensitiveKvKey("ext.data.melune-netease-cloud:ncm.prefs.v1"))
         assertFalse(EchoSystemPlugin.isSensitiveKvKey("settings.v1"))
 
         val validSha = "a".repeat(64)
