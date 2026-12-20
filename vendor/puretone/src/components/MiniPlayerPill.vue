@@ -75,6 +75,9 @@ const subtitleText = computed(() => {
   if (player.playbackStalledReason === 'timeout') {
     return '网络加载超时，点右侧重试';
   }
+  if (player.playbackStalledReason === 'unavailable') {
+    return '暂无可用音源，点右侧重试';
+  }
   if (player.playbackStalledReason === 'error') {
     return '加载中断，点右侧重试';
   }

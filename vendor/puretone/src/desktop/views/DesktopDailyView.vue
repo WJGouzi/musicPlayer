@@ -24,7 +24,7 @@ const player = usePlayerStore();
 const { t, effectiveLocale } = useI18n();
 
 const scrollRef = ref<HTMLElement | null>(null);
-const songs = useSongList('recommendations');
+const songs = useSongList('daily');
 const loading = ref(true);
 const loadError = ref(false);
 

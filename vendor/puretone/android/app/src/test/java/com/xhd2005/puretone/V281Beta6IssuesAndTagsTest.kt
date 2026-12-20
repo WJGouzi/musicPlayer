@@ -19,6 +19,14 @@ import java.nio.charset.StandardCharsets
 class V281Beta6IssuesAndTagsTest {
 
     @Test
+    fun nativeShufflePrefersUnheardTracksAndHonorsUserChoices() {
+        val recent = setOf(0, 2, 3)
+        assertEquals(4, EchoPlaybackService.resolveNativeCatalogSkipIndex(1, 5, 1, "shuffle", avoid = recent))
+        assertEquals(2, EchoPlaybackService.resolveNativeCatalogSkipIndex(1, 5, 1, "shuffle", queuedNext = true, avoid = recent))
+        assertEquals(0, EchoPlaybackService.resolveNativeCatalogSkipIndex(1, 2, 1, "shuffle", avoid = recent))
+    }
+
+    @Test
     fun queuedNextOverridesShuffleForForwardSkipsOnly() {
         for (mode in listOf("sequence", "shuffle")) {
             assertEquals(4, EchoPlaybackService.resolveNativeCatalogSkipIndex(3, 10, 1, mode, queuedNext = true))

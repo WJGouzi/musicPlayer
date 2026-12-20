@@ -50,7 +50,7 @@ const network = useNetworkStore();
 const desktop = useDesktopStore();
 const { t, effectiveLocale } = useI18n();
 
-const dailySongs = useSongList('recommendations');
+const dailySongs = useSongList('daily');
 const rankCharts = useRankList();
 const newSongs = useSongList('recommendations');
 const topPlaylists = ref<PlaylistSummary[]>([]);

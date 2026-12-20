@@ -7,6 +7,13 @@ import { fmStreamChoice } from './fmVip';
 import { officialCheck } from './vipUsage';
 import { neteaseAccount, type PlaybackCheck } from './neteaseUsage';
 
+export class NoPlayableSourceError extends Error {
+  constructor(message = '暂无可用音源') {
+    super(message);
+    this.name = 'NoPlayableSourceError';
+  }
+}
+
 export interface ResolvedStream {
   pinned?: boolean;
   sourcePlatform?: string;
@@ -1004,7 +1011,7 @@ export async function resolvePlayableStream(
     };
   }
 
-  throw new Error(
+  throw new NoPlayableSourceError(
     hasPluginResolver ? '暂无可用音源，已尝试全部可用音源' : '暂无可用官方音源，可在「扩展插件」中安装音源扩展',
   );
 }

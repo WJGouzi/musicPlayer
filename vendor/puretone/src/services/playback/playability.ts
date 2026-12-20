@@ -4,6 +4,8 @@ import { PREPARE_CONCURRENCY, prepareStream, runPool } from './streamPreparation
 import { getTrackKey } from './trackUtils';
 import {
   clearKugouStreams,
+  clearCachedResolvedStream,
+  NoPlayableSourceError,
   isDirectAudioUri,
   isLanNasAudioUri,
   isLocalAudioUri,
@@ -37,6 +39,32 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
 function songIdentity(song: Song): string {
   return getTrackKey(song) || String(song.id || '').trim();
+}
+
+// A temporary absence of sources is not a 24-hour playability verdict.
+// Share it between playlist probes, FM startup and the running queue only.
+const failedSources = new Map<string, number>();
+
+export function deferSource(song: Song) {
+  clearCachedResolvedStream(song);
+  const now = Date.now();
+  for (const [key, until] of failedSources) if (until <= now) failedSources.delete(key);
+  failedSources.set(songIdentity(song), now + 3 * 60_000);
+}
+
+export function sourceDeferred(song: Song) {
+  return (failedSources.get(songIdentity(song)) || 0) > Date.now();
+}
+
+export function clearDeferredSources(song?: Song) {
+  if (song) failedSources.delete(songIdentity(song));
+  else failedSources.clear();
+}
+
+function noteProbeFailure(song: Song, err: unknown) {
+  if (err instanceof NoPlayableSourceError && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    deferSource(song);
+  }
 }
 
 function isRecordExpired(record: PlayabilityRecord): boolean {
@@ -80,6 +108,7 @@ async function hydrateCache(): Promise<void> {
 // A previous account or a preview-only result can otherwise hide a song for 24 hours.
 export async function resetKugouPlayability(): Promise<void> {
   clearKugouStreams();
+  clearDeferredSources();
   await hydrateCache();
   for (const [key, record] of verdicts) {
     if (!record.ok) verdicts.delete(key);
@@ -118,13 +147,15 @@ export function getCachedPlayability(song: Song): boolean | undefined {
  * 同步过滤：剔除已确认不可播放的歌曲（未探测的保留，交由预解析收敛）。
  * 用于构建播放队列，避免把已知无法播放的歌曲塞进队列。
  */
-export function filterUnplayableSongs(songs: Song[]): Song[] {
-  return songs.filter((song) => !isShortSong(song) && (isAlwaysPlayable(song) || getCachedPlayability(song) !== false));
+export function filterUnplayableSongs(songs: Song[], explicit?: Song): Song[] {
+  return songs.filter(song => !isShortSong(song) && (song === explicit ||
+    (!sourceDeferred(song) && (isAlwaysPlayable(song) || getCachedPlayability(song) !== false))));
 }
 
 export function setPlayability(song: Song, ok: boolean): void {
   const key = songIdentity(song);
   if (!key) return;
+  if (ok) clearDeferredSources(song);
   verdicts.set(key, { ok, at: Date.now() });
   schedulePersist();
 }
@@ -157,7 +188,8 @@ export async function probeSong(song: Song, quality?: AudioQuality): Promise<boo
     });
     // 试听片段不算完整可播，视为不可播放，避免把「只有 30 秒」的歌展示在列表里
     ok = Boolean(stream?.url) && stream.sourceTag !== '试听片段';
-  } catch {
+  } catch (err) {
+    noteProbeFailure(song, err);
     // A slow request or a network outage is not evidence of 24-hour unavailability.
     return false;
   }
@@ -177,12 +209,19 @@ export async function visitPlayableSongs(
   let yielded = false;
   const candidates = [...songs];
   const prepare = async (song: Song) => {
-    if (!active() || isShortSong(song)) return;
+    if (!active() || isShortSong(song) || sourceDeferred(song)) return;
     if (!isAlwaysPlayable(song)) {
       const stream = await prepareStream(song, options.quality, {
         enableUnblock: true, sourcePriority: options.sourcePriority,
-      }).catch(() => null);
-      if (!active() || !stream?.url || stream.sourceTag === '试听片段') return;
+      }).catch(err => {
+        if (active()) noteProbeFailure(song, err);
+        return null;
+      });
+      if (!active() || !stream) return;
+      if (!stream.url || stream.sourceTag === '试听片段') {
+        deferSource(song);
+        return;
+      }
       setPlayability(song, true);
     }
     if (active()) {

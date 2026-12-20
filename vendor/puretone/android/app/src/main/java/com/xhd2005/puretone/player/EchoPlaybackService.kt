@@ -176,6 +176,7 @@ interface PlayerBridgeListener {
         errorCode: String,
         message: String,
         trackSeq: Int,
+        failedMediaId: String? = null,
     )
     fun onLoudnessStats(
         measuredLufs: Double,
@@ -2229,6 +2230,7 @@ class EchoPlaybackService : MediaLibraryService() {
                                 errorCode = error.errorCodeName,
                                 message = error.message ?: "预加载曲目不可用，已自动顺延",
                                 trackSeq = currentTrackSeq,
+                                failedMediaId = failedEntry.mediaId.takeIf { dropIdx > 0 },
                             )
                         }
                     }
@@ -2254,6 +2256,7 @@ class EchoPlaybackService : MediaLibraryService() {
                         knownStreamDurationMs = lastKnownStreamDurationMs,
                     )
                 ) {
+                    val dropped = queuedTracks.getOrNull(curIdx + 1)
                     isolatedUpcomingForSeq = expectedSeq
                     cancelRetry()
                     cancelRecoveryFallback()
@@ -2282,6 +2285,7 @@ class EchoPlaybackService : MediaLibraryService() {
                         errorCode = error.errorCodeName,
                         message = error.message ?: "下一首预加载异常，已隔离保护当前曲目",
                         trackSeq = expectedSeq,
+                        failedMediaId = dropped?.mediaId,
                     )
                     return
                 }
@@ -2791,26 +2795,17 @@ class EchoPlaybackService : MediaLibraryService() {
         return null
     }
 
-    private fun pickNextCatalogIndex(fromIndex: Int): Int {
-        val total = nativeQueueCatalog.size
-        if (total <= 0) return -1
-        return when (currentPlayMode) {
-            "repeat-one" -> fromIndex.coerceIn(0, total - 1)
-            "shuffle" -> {
-                if (total == 1) 0
-                else {
-                    val candidate = ((fromIndex + 1 + (System.nanoTime().toInt() and 0x7FFFFFFF) % (total - 1)) % total)
-                    if (candidate == fromIndex) (fromIndex + 1) % total else candidate
-                }
-            }
-            "fm" -> {
-                val next = fromIndex + 1
-                if (next < total) next else -1
-            }
-            else -> {
-                if (fromIndex < 0) 0 else (fromIndex + 1) % total
-            }
+    // The WebView normally supplies the shuffled window. If it is asleep
+    // and that window runs out, keep recent tracks out of native fallback.
+    private fun recentShuffleIndices(): MutableSet<Int> {
+        val avoid = mutableSetOf<Int>()
+        if (currentPlayMode != "shuffle") return avoid
+        val recent = previousTracksHistory.toList().takeLast((nativeQueueCatalog.size - 2).coerceAtLeast(0))
+        nativeQueueCatalog.forEachIndexed { index, song ->
+            if (recent.any { (it.songId.isNotBlank() && it.songId == song.id) ||
+                    (it.hash.isNotBlank() && it.hash.equals(song.hash, ignoreCase = true)) }) avoid.add(index)
         }
+        return avoid
     }
 
     private fun scheduleEofAutonomousFallback(expectedSeq: Int) {
@@ -2891,6 +2886,7 @@ class EchoPlaybackService : MediaLibraryService() {
         val curEntry = queuedTracks.firstOrNull()
         val curIdx = curEntry?.queueIndex?.takeIf { it in nativeQueueCatalog.indices } ?: nativeQueueCursor
         val catalogSnapshot = nativeQueueCatalog.toList()
+        val avoid = recentShuffleIndices()
         val favoritesSnapshot = nativeFavoritesCatalog.toList()
         val revision = upcomingRevision
 
@@ -2921,8 +2917,9 @@ class EchoPlaybackService : MediaLibraryService() {
             var tries = 0
             var probeIdx = curIdx
             while (tries < MAX_CONSECUTIVE_NATIVE_SKIPS && tries < workingCatalog.size) {
+                avoid.add(probeIdx)
                 val nextIdx = resolveNativeCatalogSkipIndex(
-                    probeIdx, workingCatalog.size, delta = 1, playMode = playModeSnap,
+                    probeIdx, workingCatalog.size, delta = 1, playMode = playModeSnap, avoid = avoid,
                     queuedNext = workingCatalog.getOrNull(probeIdx + 1)?.queuedByUser == true,
                 )
                 if (nextIdx !in workingCatalog.indices) break
@@ -3093,6 +3090,7 @@ class EchoPlaybackService : MediaLibraryService() {
         val curEntry = queuedTracks.firstOrNull()
         val curIdx = curEntry?.queueIndex?.takeIf { it in nativeQueueCatalog.indices } ?: nativeQueueCursor
         val catalogSnapshot = nativeQueueCatalog.toList()
+        val avoid = recentShuffleIndices()
         val favoritesSnapshot = nativeFavoritesCatalog.toList()
         acquireBriefTransitionWakeLock()
         acquireContinuousPlaybackLocks()
@@ -3137,8 +3135,9 @@ class EchoPlaybackService : MediaLibraryService() {
             var tries = 0
             var probeIdx = baseIdx
             while (tries < MAX_CONSECUTIVE_NATIVE_SKIPS && tries < workingCatalog.size) {
+                avoid.add(probeIdx)
                 val nextIdx = resolveNativeCatalogSkipIndex(
-                    probeIdx, workingCatalog.size, delta = 1, playMode = playModeSnap,
+                    probeIdx, workingCatalog.size, delta = 1, playMode = playModeSnap, avoid = avoid,
                     queuedNext = workingCatalog.getOrNull(probeIdx + 1)?.queuedByUser == true,
                 )
                 if (nextIdx !in workingCatalog.indices) break
@@ -5352,7 +5351,7 @@ class EchoPlaybackService : MediaLibraryService() {
         if (nativeQueueCatalog.size > 1) {
             val curIdx = resolveActiveCatalogIndex()
             val targetIdx = resolveNativeCatalogSkipIndex(
-                curIdx, nativeQueueCatalog.size, delta = 1, playMode = currentPlayMode,
+                curIdx, nativeQueueCatalog.size, delta = 1, playMode = currentPlayMode, avoid = recentShuffleIndices(),
                 queuedNext = nativeQueueCatalog.getOrNull(curIdx + 1)?.queuedByUser == true,
             )
             val targetTrack = nativeQueueCatalog.getOrNull(targetIdx)
@@ -6338,6 +6337,7 @@ class EchoPlaybackService : MediaLibraryService() {
             delta: Int,
             playMode: String,
             queuedNext: Boolean = false,
+            avoid: Set<Int> = emptySet(),
         ): Int {
             if (catalogSize <= 0) return -1
             if (queuedNext && delta == 1 && currentIdx + 1 in 0 until catalogSize) return currentIdx + 1
@@ -6345,9 +6345,8 @@ class EchoPlaybackService : MediaLibraryService() {
             if (catalogSize == 1 || currentIdx < 0 && delta == 1) return 0
             val safeCur = if (currentIdx in 0 until catalogSize) currentIdx else 0
             if (playMode.equals("shuffle", ignoreCase = true) && delta > 0) {
-                var candidate = (safeCur + 1 + ((System.nanoTime() and 0x7FFF).toInt() % (catalogSize - 1))) % catalogSize
-                if (candidate == safeCur) candidate = (safeCur + 1) % catalogSize
-                return candidate
+                val choices = (0 until catalogSize).filter { it != safeCur && it !in avoid }
+                return choices.randomOrNull() ?: (safeCur + 1) % catalogSize
             }
             return ((safeCur + delta) % catalogSize + catalogSize) % catalogSize
         }

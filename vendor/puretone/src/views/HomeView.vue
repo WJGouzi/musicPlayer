@@ -61,7 +61,7 @@ const plugins = usePluginsStore();
 const network = useNetworkStore();
 const { t, effectiveLocale } = useI18n();
 
-const dailySongs = useSongList('recommendations');
+const dailySongs = useSongList('daily');
 const refineDaily = createPlayabilityRefiner();
 const cards = useHomeCards();
 const musicLists = useMusicLists();

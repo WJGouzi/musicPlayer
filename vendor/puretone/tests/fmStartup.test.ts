@@ -7,8 +7,10 @@ import { echoPlayer } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import * as resolver from '@/services/playback/urlResolver';
+import { clearDeferredSources, probeSong } from '@/services/playback/playability';
 import { useBlockedArtistsStore } from '@/stores/blockedArtists';
 import { useSongList } from '@/composables/useSongList';
+import { useNetworkStore } from '@/stores/network';
 import { usePlayerStore } from '@/stores/player';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
@@ -30,11 +32,13 @@ const never = () => new Promise<never>(() => {});
 describe('Personal FM startup and queue ownership', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
+    clearDeferredSources();
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
     setActivePinia(createPinia());
     vi.spyOn(echoSystem, 'haptic').mockImplementation(() => {});
     vi.spyOn(echoPlayer, 'onTimeUpdate').mockResolvedValue(() => {});
     vi.spyOn(echoPlayer, 'onStateChange').mockResolvedValue(() => {});
+    vi.spyOn(echoPlayer, 'onPlaybackRecovery').mockResolvedValue(() => {});
     vi.spyOn(echoPlayer, 'onTrackAutoAdvanced').mockResolvedValue(() => {});
     vi.spyOn(echoPlayer, 'load').mockResolvedValue(undefined);
     vi.spyOn(echoPlayer, 'pause').mockResolvedValue(undefined);
@@ -679,6 +683,207 @@ describe('Personal FM startup and queue ownership', () => {
     expect(player.currentSong?.id).toBe('second');
     expect(player.playMode).toBe(mode);
     if (mode === 'sequence') expect(player.upcomingNextSong?.id).toBe('other');
+  });
+
+  it('keeps liked tracks in daily recommendations and ranks recent recordings later across sources', () => {
+    const player = usePlayerStore();
+    const daily = useSongList('daily');
+    const liked = song('favorite');
+    player.guestFavoriteSongs = [liked];
+    player.recentPlays = [{ ...liked, id: 'ncm_other', hash: '', sourcePluginId: NETEASE_ID }, song('older')];
+    const raw = [liked, song('older'), song('fresh')];
+    daily.value = raw;
+    expect(daily.value.map(s => s.id)).toEqual(['fresh', 'older', 'favorite']);
+    expect(raw[0]).toBe(liked);
+    player.recentPlays.unshift(song('fresh'));
+    expect(daily.value[0].id).toBe('fresh');
+    daily.value = raw;
+    expect(daily.value.map(s => s.id)).toEqual(['older', 'favorite', 'fresh']);
+  });
+
+  it('allows an occasional favorite after twenty other plays without repeating a recent favorite or queuing two', async () => {
+    const player = usePlayerStore();
+    player.guestFavoriteSongs = ['likedRecent', 'likedA', 'likedB'].map(song);
+    player.recentPlays = [...Array.from({ length: 20 }, (_, i) => song('other' + i)), song('likedRecent')];
+    vi.mocked(kugouApi.getPersonalFm).mockResolvedValueOnce({ songs:
+      ['intro', 'likedRecent', 'likedA', 'likedB', 'new'].map(song), markList: 'cursor' });
+    await player.playPersonalFm({ mode: 'small' });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(player.queue.filter(s => s.id.startsWith('liked')).map(s => s.id)).toEqual(['likedA']);
+    expect(player.queue.some(s => s.id === 'new')).toBe(true);
+    expect(player.guestFavoriteSongs).toHaveLength(3);
+  });
+
+  it('rechecks late synced likes in the pending FM queue and leaves manual choices in place', async () => {
+    const player = usePlayerStore();
+    const liked = { ...song('ncm_fav'), hash: '', sourcePluginId: NETEASE_ID };
+    const other = { ...song('ncm_other'), hash: '', sourcePluginId: NETEASE_ID };
+    await player.playQueue([song('current'), liked, song('available')], 0, 'fm');
+    player.addToQueueNext(other);
+    neteaseAccount.value = { session: 'test', uid: '1', likes: [liked, other] };
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.queue.map(s => s.id)).toEqual(['current', 'ncm_other', 'available']);
+    expect(player.currentSong?.id).toBe('current');
+    expect(player.upcomingNextSong?.id).toBe('ncm_other');
+    expect(echoPlayer.load).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares a failed playlist probe with automatic queue creation for three minutes only', async () => {
+    const player = usePlayerStore();
+    const missing = song('missing-from-preflight');
+    vi.mocked(resolver.resolvePlayableStream).mockRejectedValueOnce(new resolver.NoPlayableSourceError());
+    expect(await probeSong(missing, '320')).toBe(false);
+    await player.playQueue([song('head'), missing, song('next')], 0, 'sequence');
+    expect(player.queue.map(s => s.id)).toEqual(['head', 'next']);
+    expect(player.queueCandidates([missing])).toEqual([]);
+    vi.setSystemTime(Date.now() + 180001);
+    expect(player.queueCandidates([missing])).toEqual([missing]);
+  });
+
+  it('plays every distinct favorite once per shuffle round, including native transitions and refills', async () => {
+    const player = usePlayerStore();
+    const sync = vi.spyOn(echoPlayer, 'syncUpcomingTracks').mockResolvedValue(undefined);
+    const tracks = Array.from({ length: 27 }, (_, i) => song('favorite-' + i));
+    tracks.push({ ...tracks[2], id: 'ncm_copy', hash: '', sourcePluginId: NETEASE_ID });
+    player.guestFavoriteSongs = tracks;
+    await player.playQueue(tracks, 2, 'shuffle', { source: 'favorites' });
+    const nativeAdvance = vi.mocked(echoPlayer.onTrackAutoAdvanced).mock.calls[0][0];
+    const played: string[] = [];
+    for (let i = 0; i < 54; i++) {
+      await vi.advanceTimersByTimeAsync(0);
+      played.push(player.currentSong!.title);
+      const next = player.upcomingNextSong!;
+      const [window, seq] = sync.mock.lastCall!;
+      expect(window[0].songId).toBe(next.id);
+      if (i % 3 === 2) nativeAdvance({ queueIndex: window[0].queueIndex!, trackSeq: seq! + 1 });
+      else await player.next();
+      expect(player.currentSong?.id).toBe(next.id);
+    }
+    expect(new Set(played.slice(0, 27)).size).toBe(27);
+    expect(new Set(played.slice(27)).size).toBe(27);
+    expect(played.slice(18, 27)).not.toContain(played[27]);
+    expect(player.queue).toHaveLength(tracks.length);
+    expect(player.guestFavoriteSongs).toEqual(tracks);
+  });
+
+  it('drops exhausted tracks before and after the playing row without changing a NetEase playlist', async () => {
+    const player = usePlayerStore();
+    const sync = vi.spyOn(echoPlayer, 'syncUpcomingTracks').mockResolvedValue(undefined);
+    const catalog = vi.spyOn(echoPlayer, 'syncFullQueueCatalog').mockResolvedValue(undefined);
+    const tracks = ['ncm_dead', 'ncm_current', 'ncm_trial', 'ncm_ready'].map(id => ({
+      ...song(id), hash: '', sourcePluginId: NETEASE_ID,
+    }));
+    vi.mocked(resolver.resolvePlayableStream).mockImplementation(async item => {
+      if (item.id === 'ncm_dead') throw new resolver.NoPlayableSourceError();
+      if (item.id === 'ncm_trial') return { ...stream(item.id), sourceTag: '试听片段' };
+      return stream(item.id);
+    });
+    await player.playQueue(tracks, 1, 'shuffle', { source: 'ne-test' });
+    await vi.advanceTimersByTimeAsync(0);
+    await player.fillShortQueue();
+    expect(kugouApi.getRelatedSongs).not.toHaveBeenCalled();
+    expect(tracks).toHaveLength(4);
+    expect(player.queue.map(s => s.id)).toEqual(['ncm_current', 'ncm_ready']);
+    expect(player.currentIndex).toBe(0);
+    expect(catalog.mock.lastCall?.[1]).toBe(0);
+    expect(player.upcomingNextSong?.id).toBe('ncm_ready');
+    expect(sync.mock.lastCall?.[0].map(t => [t.songId, t.queueIndex])).toEqual([['ncm_ready', 1]]);
+    await player.next();
+    expect(player.currentSong?.id).toBe('ncm_ready');
+    expect(player.playbackStalledReason).toBe('');
+    await player.playQueue(tracks, 1, 'sequence', { source: 'ne-test' });
+    expect(player.queue.map(s => s.id)).toEqual(['ncm_current', 'ncm_ready']);
+  });
+
+  it('stages a working successor before an unrelated slow probe finishes', async () => {
+    const player = usePlayerStore();
+    const sync = vi.spyOn(echoPlayer, 'syncUpcomingTracks').mockResolvedValue(undefined);
+    const pending = deferred<ReturnType<typeof stream>>();
+    vi.mocked(resolver.resolvePlayableStream).mockImplementation(async item => {
+      if (item.id === 'badFirst') throw new resolver.NoPlayableSourceError();
+      if (item.id === 'slowLast') return pending.promise;
+      return stream(item.id);
+    });
+    await player.playQueue(['head', 'badFirst', 'ready', 'slowLast'].map(song), 0, 'sequence');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.upcomingNextSong?.id).toBe('ready');
+    expect(sync.mock.lastCall?.[0][0].songId).toBe('ready');
+    pending.resolve(stream('slowLast'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.queue.map(s => s.id)).toEqual(['head', 'ready', 'slowLast']);
+    expect(sync.mock.lastCall?.[0][0].queueIndex).toBe(1);
+  });
+
+  it('keeps a timeout retryable and shares the first ready successor with native playback', async () => {
+    const player = usePlayerStore();
+    const sync = vi.spyOn(echoPlayer, 'syncUpcomingTracks').mockResolvedValue(undefined);
+    vi.mocked(resolver.resolvePlayableStream).mockImplementation(async item => {
+      if (item.id === 'timeout') throw new Error('timeout');
+      return stream(item.id);
+    });
+    await player.playQueue(['current', 'timeout', 'available'].map(song), 0, 'sequence');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.queue).toHaveLength(3);
+    expect(player.upcomingNextSong?.id).toBe('available');
+    expect(sync.mock.lastCall?.[0][0].queueIndex).toBe(2);
+    await player.next();
+    expect(player.currentSong?.id).toBe('available');
+  });
+
+  it('reuses a pending lookup and skips an exhausted song when Next beats prefetch', async () => {
+    const player = usePlayerStore();
+    const pending = deferred<void>();
+    vi.mocked(resolver.resolvePlayableStream).mockImplementation(async item => {
+      if (item.id === 'dead') {
+        await pending.promise;
+        throw new resolver.NoPlayableSourceError();
+      }
+      return stream(item.id);
+    });
+    await player.playQueue(['current', 'dead', 'available'].map(song), 0, 'sequence');
+    const advancing = player.next();
+    pending.resolve();
+    await advancing;
+    expect(vi.mocked(resolver.resolvePlayableStream).mock.calls.filter(([s]) => s.id === 'dead')).toHaveLength(1);
+    expect(player.currentSong?.id).toBe('available');
+    expect(player.queue.map(s => s.id)).toEqual(['current', 'available']);
+    expect(player.playbackStalledReason).toBe('');
+  });
+
+  it('does not drain a playlist offline, and distinguishes a direct missing source from a lost connection', async () => {
+    const player = usePlayerStore();
+    useNetworkStore().isOnline = false;
+    vi.mocked(resolver.resolvePlayableStream).mockImplementation(async item => {
+      if (item.id !== 'cached') throw new resolver.NoPlayableSourceError();
+      return stream(item.id);
+    });
+    await player.playQueue(['cached', 'missing', 'other'].map(song), 0, 'sequence');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.queue).toHaveLength(3);
+    await player.next();
+    expect(player.currentSong?.id).toBe('missing');
+    expect(player.playbackStalledReason).toBe('offline');
+    useNetworkStore().isOnline = true;
+    await player.playQueueItem(2);
+    expect(player.playbackStalledReason).toBe('unavailable');
+  });
+
+  it('isolates the exact failed native preload and ignores stale events after reordering', async () => {
+    const player = usePlayerStore();
+    const sync = vi.spyOn(echoPlayer, 'syncUpcomingTracks').mockResolvedValue(undefined);
+    await player.playQueue(['head', 'bad-url', 'tail'].map(song), 0, 'sequence');
+    await vi.advanceTimersByTimeAsync(0);
+    const [window, seq] = sync.mock.lastCall!;
+    const notify = vi.mocked(echoPlayer.onPlaybackRecovery).mock.calls[0][0];
+    const dropped = { reason: 'upcoming_dropped' as const, trackSeq: seq!, positionMs: 0,
+      errorCode: 'ERROR_CODE_IO_BAD_HTTP_STATUS', message: '404' };
+    await notify({ ...dropped, failedMediaId: window[0].mediaId });
+    await vi.advanceTimersByTimeAsync(0);
+    await notify({ ...dropped, failedMediaId: window[1].mediaId });
+    expect(player.queue.map(s => s.id)).toEqual(['head', 'tail']);
+    expect(player.currentSong?.id).toBe('head');
+    expect(player.upcomingNextSong?.id).toBe('tail');
+    expect(echoPlayer.load).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a delayed prefetch from before a user request', async () => {

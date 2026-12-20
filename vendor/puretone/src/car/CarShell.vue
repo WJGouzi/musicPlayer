@@ -80,7 +80,7 @@ let tickTimer: ReturnType<typeof setInterval> | null = null;
 let autoResumeTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Content lists
-const dailySongs = useSongList('recommendations');
+const dailySongs = useSongList('daily');
 const rankCharts = ref<RankChartSummary[]>([]);
 const openedChart = ref<RankChartSummary | null>(null);
 const openedChartSongs = useSongList('recommendations');

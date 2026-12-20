@@ -1275,12 +1275,14 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         errorCode: String,
         message: String,
         trackSeq: Int,
+        failedMediaId: String?,
     ) {
         MainActivity.ensureWebViewAwakeForPlayback()
         notifyListeners(
             "playbackRecovery",
             JSObject()
                 .put("reason", reason)
+                .put("failedMediaId", failedMediaId)
                 .put("positionMs", positionMs)
                 .put("errorCode", errorCode)
                 .put("message", message)

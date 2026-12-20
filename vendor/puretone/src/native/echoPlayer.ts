@@ -108,6 +108,7 @@ export type PlaybackRecoveryReason =
 
 export interface PlaybackRecoveryEvent {
   reason: PlaybackRecoveryReason;
+  failedMediaId?: string;
   positionMs: number;
   errorCode: string;
   message: string;

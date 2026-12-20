@@ -98,6 +98,9 @@ const weakNetworkPill = computed<{ text: string; canRetry: boolean } | null>(() 
   if (player.playbackStalledReason === 'timeout') {
     return { text: '加载超时 · 点击重试', canRetry: true };
   }
+  if (player.playbackStalledReason === 'unavailable') {
+    return { text: '暂无可用音源 · 点击重试', canRetry: true };
+  }
   if (player.playbackStalledReason === 'error') {
     return { text: '连接中断 · 点击重试', canRetry: true };
   }

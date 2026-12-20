@@ -98,7 +98,7 @@ const activeModal = ref<TvModalId>('');
 const ktvOpen = ref(false);
 
 // Home / Browse Data
-const dailySongs = useSongList('recommendations');
+const dailySongs = useSongList('daily');
 const newSongs = useSongList('recommendations');
 const rankCharts = useRankList();
 const activeChart = ref<RankChartSummary | null>(null);
