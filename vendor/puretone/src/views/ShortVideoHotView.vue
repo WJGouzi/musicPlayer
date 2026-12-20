@@ -28,7 +28,7 @@ const player = usePlayerStore();
 const { t } = useI18n();
 const { compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 
-const songs = useSongList();
+const songs = useSongList('recommendations');
 const refinePlayability = createRankRefiner();
 const loading = ref(true);
 const loadingMore = ref(false);

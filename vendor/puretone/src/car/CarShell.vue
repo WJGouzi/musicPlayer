@@ -80,10 +80,10 @@ let tickTimer: ReturnType<typeof setInterval> | null = null;
 let autoResumeTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Content lists
-const dailySongs = useSongList();
+const dailySongs = useSongList('recommendations');
 const rankCharts = ref<RankChartSummary[]>([]);
 const openedChart = ref<RankChartSummary | null>(null);
-const openedChartSongs = useSongList();
+const openedChartSongs = useSongList('recommendations');
 const refineChart = createRankRefiner();
 const openedChartTotal = ref(0);
 const openedChartLoading = ref(false);
@@ -316,17 +316,22 @@ const activeListProgressBadge = computed(() => {
   return '';
 });
 
+function discoverySource(list: Song[]) {
+  if (list === dailySongs.value) return 'daily';
+  if (list === openedChartSongs.value && openedChart.value) return 'rank:' + openedChart.value.rankId;
+}
+
 function playAllTracks(list: Song[]) {
   if (!list.length) return;
   echoSystem.haptic('medium');
-  void player.playQueue(list, 0);
+  void player.playQueue(list, 0, undefined, { source: discoverySource(list) });
 }
 
 function shufflePlayTracks(list: Song[]) {
   if (!list.length) return;
   echoSystem.haptic('medium');
   const idx = Math.floor(Math.random() * list.length);
-  void player.playQueue(list, idx, 'shuffle');
+  void player.playQueue(list, idx, 'shuffle', { source: discoverySource(list) });
 }
 
 function onCarFeedScroll(ev: Event) {
@@ -1303,7 +1308,7 @@ onUnmounted(() => {
                   type="button"
                   class="car-row"
                   :class="{ 'is-active': player.currentSong?.id === s.id }"
-                  @click="player.playQueue(openedChartSongs, idx)"
+                  @click="player.playQueue(openedChartSongs, idx, undefined, { source: discoverySource(openedChartSongs) })"
                 >
                   <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="car-row-cover" />
                   <span v-else class="car-row-cover flex items-center justify-center">
@@ -1376,7 +1381,7 @@ onUnmounted(() => {
                 type="button"
                 class="car-row"
                 :class="{ 'is-active': player.currentSong?.id === s.id }"
-                @click="player.playQueue(discoverTrackList, idx)"
+                @click="player.playQueue(discoverTrackList, idx, undefined, { source: discoverySource(discoverTrackList) })"
               >
                 <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="car-row-cover" />
                 <span v-else class="car-row-cover flex items-center justify-center">

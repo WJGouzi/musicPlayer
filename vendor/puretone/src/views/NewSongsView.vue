@@ -24,7 +24,7 @@ const player = usePlayerStore();
 const { t } = useI18n();
 const { compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
 
-const songs = useSongList();
+const songs = useSongList('recommendations');
 const refinePlayability = createPlayabilityRefiner();
 const loading = ref(true);
 const loadError = ref(false);
@@ -40,13 +40,15 @@ async function loadNewSongs(force = false) {
   loading.value = !songs.value.length;
   loadError.value = false;
   try {
+    let received = false;
     await newReleases(fresh => {
+      received = fresh.length > 0;
       refinePlayability(fresh, list => {
         songs.value = list;
         if (list.length) loading.value = false;
       });
     }, force);
-    if (!songs.value.length) loadError.value = true;
+    if (!received && !songs.value.length) loadError.value = true;
   } catch {
     loadError.value = !songs.value.length;
   } finally {
@@ -149,7 +151,7 @@ watch(
                 type="button"
                 class="h-11 rounded-[14px] ns-btn-primary text-[14.5px] font-bold border-0 flex items-center justify-center gap-1.5 shadow-sm am-tap disabled:opacity-45"
                 :disabled="!songs.length"
-                @click="player.playQueue(songs, 0)"
+                @click="player.playQueue(songs, 0, undefined, { source: 'new-songs' })"
               >
                 <Icon :icon="iconPlayerPlayFilled" class="w-4 h-4" />
                 <span>{{ t('common.playAll') }}</span>
@@ -173,6 +175,9 @@ watch(
         </button>
       </div>
 
+      <p v-else-if="!songs.length" class="px-5 py-14 text-center text-[13.5px] text-[var(--text-secondary)]">
+        {{ t('search.noResults') }}
+      </p>
       <div v-else class="divide-y divide-[var(--hairline)] px-2 md:px-4">
         <SongRow
           v-for="(song, idx) in songs"
@@ -180,7 +185,7 @@ watch(
           :song="song"
           :index="idx"
           :active="player.currentSong?.hash === song.hash"
-          @play="player.playQueue(songs, idx)"
+          @play="player.playQueue(songs, idx, undefined, { source: 'new-songs' })"
         />
       </div>
       </div>

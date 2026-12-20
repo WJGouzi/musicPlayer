@@ -32,7 +32,7 @@ const REGIONS = [
 ] as const;
 
 const activeRegionId = ref<number>(21608);
-const songs = useSongList();
+const songs = useSongList('recommendations');
 const loading = ref(true);
 const loadError = ref(false);
 const searchOpen = ref(false);
@@ -117,7 +117,7 @@ watch(
       :syncing="loading"
       :show-search="true"
       :show-sync="true"
-      @play-all="filteredSongs.length && player.playQueue(filteredSongs, 0)"
+      @play-all="filteredSongs.length && player.playQueue(filteredSongs, 0, undefined, { source: 'new-songs' })"
       @toggle-search="searchOpen = !searchOpen"
       @manual-sync="loadNewSongs(activeRegionId)"
     />
@@ -185,7 +185,7 @@ watch(
         :songs="filteredSongs"
         :scroll-container="scrollRef"
         :empty-text="t('desktop.table.empty')"
-        @play="(_, idx) => player.playQueue(filteredSongs, idx)"
+        @play="(_, idx) => player.playQueue(filteredSongs, idx, undefined, { source: 'new-songs' })"
       />
     </div>
   </div>

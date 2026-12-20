@@ -1,5 +1,6 @@
 import type { Router } from 'vue-router';
 import type { Song, SongArtistRef } from '@/types/music';
+import { splitArtistNames } from './trackUtils';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 
 export interface ArtistNavUiBridge {
@@ -16,10 +17,7 @@ export function extractArtistRefsFromSong(song: Pick<Song, 'artist' | 'artists'>
   if (Array.isArray(song.artists) && song.artists.length > 0) {
     return song.artists.filter((a) => Boolean(a?.name?.trim()));
   }
-  const names = String(song.artist || '')
-    .split(/\s*(?:\/|、|&|,|，|\bfeat\.?\b|\bft\.?\b)\s*/i)
-    .map((s) => s.trim())
-    .filter((s) => s && s !== '未知歌手');
+  const names = splitArtistNames(String(song.artist || ''));
   return names.map((name) => ({ id: '', name }));
 }
 

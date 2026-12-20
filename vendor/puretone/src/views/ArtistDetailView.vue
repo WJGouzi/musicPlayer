@@ -16,6 +16,7 @@ import iconCake from '@iconify/icons-tabler/cake';
 import type { AlbumSummary, ArtistDetail, Song } from '@/types/music';
 import { formatCompactCount, kugouApi } from '@/services/kugou/kugouEngine';
 import { createPlayabilityRefiner } from '@/services/playback/playability';
+import ArtistBlockButton from '@/components/ArtistBlockButton.vue';
 import { useFollowedArtistsStore } from '@/stores/followedArtists';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
@@ -242,7 +243,7 @@ watch(artistId, () => void bootstrap());
         >
           {{ displayName }}
         </span>
-        <div class="w-14 shrink-0" />
+        <ArtistBlockButton :artist-id="artistId" :name="detail?.name || fallbackName" />
       </div>
     </header>
 

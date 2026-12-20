@@ -61,7 +61,7 @@ const plugins = usePluginsStore();
 const network = useNetworkStore();
 const { t, effectiveLocale } = useI18n();
 
-const dailySongs = useSongList();
+const dailySongs = useSongList('recommendations');
 const refineDaily = createPlayabilityRefiner();
 const cards = useHomeCards();
 const musicLists = useMusicLists();
@@ -81,13 +81,13 @@ onActivated(() => {
   const el = homeScroll.value?.scrollRef;
   if (el) el.scrollTop = atBottom ? el.scrollHeight : savedTop;
 });
-const newSongs = useSongList();
+const newSongs = useSongList('recommendations');
 const releases = useHomeSongRows(iconMusic);
 const playlists = computed(() => playlistsStore.playlists);
 const loadingDiscovery = ref(false);
 const discoveryFailed = ref(false);
 
-const shortVideoHotSongs = computed(() => player.filterDislikedSongs(shortVideoHotSnapshot.value?.songs || []));
+const shortVideoHotSongs = computed(() => player.filterRecommendedSongs(shortVideoHotSnapshot.value?.songs || []));
 
 const shortVideoHeroCover = computed(
   () => shortVideoHotSongs.value.find((s) => Boolean(s.coverUrl))?.coverUrl || '',

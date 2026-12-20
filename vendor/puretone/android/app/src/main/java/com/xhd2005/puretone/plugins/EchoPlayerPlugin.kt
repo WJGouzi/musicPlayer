@@ -1102,6 +1102,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                         .put("hashHigh", t.hashHigh)
                         .put("title", t.title)
                         .put("artist", t.artist)
+                        .put("artists", JSArray(t.artists.map { JSObject().put("id", it.id).put("name", it.name) }))
                         .put("album", t.album)
                         .put("coverUrl", t.coverUrl ?: "")
                         .put("durationMs", t.durationMs)

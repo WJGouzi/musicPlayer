@@ -58,6 +58,29 @@ object FmRecommendationFilter {
         if (title.isNotEmpty() && artist.isNotEmpty()) add("meta:$artist:$title")
     }
 
+    private val artistSeparator = Regex("""[/／、&＆,，;；]|\b(?:feat|ft)\b\.?""", RegexOption.IGNORE_CASE)
+    private val spaces = Regex("""\s+""")
+
+    fun artistNames(credit: String) = credit.split(artistSeparator).map { it.trim() }.filter { it.isNotBlank() }
+
+    // Match local.blockedArtists on the WebView side, including guest appearances.
+    fun blocksArtist(track: NativeCatalogTrack, exclusions: Set<String>): Boolean {
+        fun normalized(name: String) = java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFKC)
+            .trim().replace(spaces, " ").lowercase(Locale.ROOT)
+        fun matches(name: String) = "artist-name:${normalized(name)}" in exclusions
+        val refs = track.artists
+        if (refs.isEmpty()) return matches(track.artist) || artistNames(track.artist).any(::matches)
+        for (a in refs) {
+            val hasId = a.id.isNotBlank() && a.id != "0" && a.id != "null"
+            val blocked = if (hasId) "artist-id:${a.id}" in exclusions else matches(a.name)
+            if (blocked) return true
+        }
+        val names = artistNames(track.artist)
+        return names.size > refs.size && names.any { name ->
+            matches(name) && refs.none { normalized(it.name) == normalized(name) }
+        }
+    }
+
     fun fresh(
         tracks: List<NativeCatalogTrack>,
         blocked: List<NativeCatalogTrack>,
@@ -71,7 +94,7 @@ object FmRecommendationFilter {
             works.addAll(workKeys(it))
         }
         return tracks.filter {
-            if (it.durationMs in 1L until 60_000L) return@filter false
+            if (it.durationMs in 1L until 60_000L || blocksArtist(it, excludedWorks)) return@filter false
             val aliases = keys(it)
             val duplicate = aliases.any { key ->
                 key in used || (key.startsWith("hash:") && key.removePrefix("hash:") in used)

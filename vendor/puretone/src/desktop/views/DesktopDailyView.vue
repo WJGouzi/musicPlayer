@@ -24,7 +24,7 @@ const player = usePlayerStore();
 const { t, effectiveLocale } = useI18n();
 
 const scrollRef = ref<HTMLElement | null>(null);
-const songs = useSongList();
+const songs = useSongList('recommendations');
 const loading = ref(true);
 const loadError = ref(false);
 
@@ -95,7 +95,7 @@ watch(
       :track-count="songs.length"
       :syncing="loading"
       :show-sync="true"
-      @play-all="songs.length && player.playQueue(songs, 0)"
+      @play-all="songs.length && player.playQueue(songs, 0, undefined, { source: 'daily' })"
       @manual-sync="loadDaily(true)"
     />
 
@@ -120,7 +120,7 @@ watch(
         :songs="songs"
         :scroll-container="scrollRef"
         :empty-text="t('desktop.table.empty')"
-        @play="(_, idx) => player.playQueue(songs, idx)"
+        @play="(_, idx) => player.playQueue(songs, idx, undefined, { source: 'daily' })"
       />
     </div>
   </div>

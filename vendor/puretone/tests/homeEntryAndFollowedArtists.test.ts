@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { useBlockedArtistsStore } from '@/stores/blockedArtists';
 import { useFollowedArtistsStore } from '@/stores/followedArtists';
 import { useHomeGreetingStore } from '@/stores/homeGreeting';
 
@@ -109,5 +110,33 @@ describe('Device follows', () => {
     expect(list.artists).toEqual([artist]);
     expect(list.saving).toBe(false);
     expect(mocks.toast).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Device artist blocks', () => {
+  const singer = { id: '203', name: '主唱' };
+
+  it('persists a single block across rapid taps and restarts, separately from follows', async () => {
+    const list = useBlockedArtistsStore();
+    await useFollowedArtistsStore().toggle({ ...singer, avatar: '' });
+    await Promise.all([list.toggle(singer), list.toggle(singer)]);
+    setActivePinia(createPinia());
+    const restored = useBlockedArtistsStore();
+    await restored.hydrate();
+    expect(restored.has(singer.id)).toBe(true);
+    await restored.toggle(singer);
+    expect(restored.has(singer.id)).toBe(false);
+    const followed = useFollowedArtistsStore();
+    await followed.hydrate();
+    expect(followed.follows(singer.id)).toBe(true);
+    expect(mocks.request).not.toHaveBeenCalled();
+  });
+
+  it('does not publish an unsuccessful block to the player', async () => {
+    const list = useBlockedArtistsStore();
+    mocks.save.mockRejectedValueOnce(new Error('disk full'));
+    await expect(list.toggle(singer)).rejects.toThrow('disk full');
+    expect(list.has(singer.id)).toBe(false);
+    expect(list.saving).toBe(false);
   });
 });

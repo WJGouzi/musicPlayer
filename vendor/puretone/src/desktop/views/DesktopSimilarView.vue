@@ -20,7 +20,7 @@ const { t } = useI18n();
 const seedSong = computed<Song | null>(() => desktop.similarSeedSong || player.currentSong);
 const loading = ref(false);
 const errorMsg = ref('');
-const songs = useSongList();
+const songs = useSongList('recommendations');
 let reqSeq = 0;
 
 async function resolveMixSongId(song: Song): Promise<number | null> {
@@ -76,7 +76,7 @@ watch(
 
 function playAll() {
   if (!songs.value.length) return;
-  void player.playQueue(songs.value, 0);
+  void player.playQueue(songs.value, 0, undefined, { source: 'similar' });
 }
 </script>
 
@@ -174,6 +174,7 @@ function playAll() {
     <DesktopSongTable
       v-else
       :songs="songs"
+      @play="(_, idx) => player.playQueue(songs, idx, undefined, { source: 'similar' })"
       :empty-text="t('desktop.similar.emptyResult')"
       :show-locate-fab="true"
     />

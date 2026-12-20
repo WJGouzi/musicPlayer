@@ -23,7 +23,7 @@ const { largeTitleOpacity, compactTitleOpacity, headerGlassActive, onScroll } = 
 const home = useHomeCards();
 const player = usePlayerStore();
 const charts = computed(() => home.remaining.map(chart => ({
-  ...chart, previewSongs: player.filterDislikedSongs(chart.previewSongs),
+  ...chart, previewSongs: player.filterRecommendedSongs(chart.previewSongs),
 })));
 const loading = ref(true);
 const loadError = ref(false);

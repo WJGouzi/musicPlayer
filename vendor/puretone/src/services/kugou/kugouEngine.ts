@@ -4,7 +4,7 @@ import { Buffer } from 'buffer';
 import CryptoJS from 'crypto-js';
 import { nativeHttpRequest } from '@/native/echoHttp';
 import { echoSystem } from '@/native/echoSystem';
-import { extractUrlsFromPayload } from '@/services/playback/trackUtils';
+import { extractUrlsFromPayload, splitArtistNames } from '@/services/playback/trackUtils';
 import type {
   AccountProfile,
   AlbumDetail,
@@ -1359,10 +1359,7 @@ export function extractSongArtistRefs(raw: Record<string, any>, fallbackArtistTe
   }
 
   const singleId = raw.author_id ?? raw.singerid ?? raw.SingerId ?? raw.base?.author_id;
-  const names = fallbackArtistText
-    .split(/\s*(?:\/|、|&|,|，|\bfeat\.?\b|\bft\.?\b)\s*/i)
-    .map((s) => s.trim())
-    .filter((s) => s && s !== '未知歌手');
+  const names = splitArtistNames(fallbackArtistText);
 
   if (names.length === 1) {
     pushRef(singleId, names[0]);

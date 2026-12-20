@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { SongArtistRef } from '@/types/music';
 import { isDesktopRuntime } from '@/platform/runtime';
 import type { PlaybackCheck } from '@/services/playback/neteaseUsage';
 import { tauriPlayerBridge, type DesktopAudioOutputDevice } from '@/platform/tauriBridges';
@@ -145,6 +146,7 @@ export interface NativePlaybackContextPayload {
 }
 
 export interface NativeCatalogTrackPayload {
+  artists?: SongArtistRef[];
   originalTitle?: string;
   fmLane?: string;
   externalExpiresAt?: number;

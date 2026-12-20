@@ -294,7 +294,7 @@ const replyDrafts = ref<Record<string, string>>({});
 const replySending = ref<Record<string, boolean>>({});
 const relatedLoading = ref(false);
 const relatedError = ref(false);
-const relatedSongs = useSongList();
+const relatedSongs = useSongList('recommendations');
 
 let activeMixSongId = 0;
 let commentsReqSeq = 0;
@@ -572,7 +572,7 @@ function openSimilarWidescreen() {
 
 function playAllSimilarSongs() {
   if (!relatedSongs.value.length) return;
-  void player.playQueue(relatedSongs.value, 0);
+  void player.playQueue(relatedSongs.value, 0, undefined, { source: 'similar' });
 }
 
 function isSongFavorited(song: Song): boolean {
@@ -1374,7 +1374,7 @@ onUnmounted(() => {
             :key="rs.id || rs.hash || idx"
             class="group p-2 rounded-[13px] flex items-center gap-2.5 hover:bg-[var(--dt-hover-row)] cursor-pointer transition-colors"
             data-inspector-similar-row
-            @click="player.playQueue(relatedSongs, idx)"
+            @click="player.playQueue(relatedSongs, idx, undefined, { source: 'similar' })"
             @contextmenu.prevent="desktop.openContextMenu({ x: $event.clientX, y: $event.clientY, song: rs })"
           >
             <div class="relative w-10 h-10 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] shrink-0">

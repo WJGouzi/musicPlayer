@@ -13,6 +13,7 @@ import iconUser from '@iconify/icons-tabler/user';
 import iconCake from '@iconify/icons-tabler/cake';
 import type { AlbumSummary, ArtistDetail, Song } from '@/types/music';
 import { formatCompactCount, kugouApi } from '@/services/kugou/kugouEngine';
+import ArtistBlockButton from '@/components/ArtistBlockButton.vue';
 import { useFollowedArtistsStore } from '@/stores/followedArtists';
 import { usePlayerStore } from '@/stores/player';
 import { useUiStore } from '@/stores/ui';
@@ -271,6 +272,8 @@ watch(
             <Icon :icon="isFollowed ? iconHeartFilled : iconHeart" class="w-4 h-4" />
             <span>{{ isFollowed ? t('artist.followed') : t('artist.follow') }}</span>
           </button>
+
+          <ArtistBlockButton :artist-id="artistId" :name="detail?.name || fallbackName" />
 
           <button
             type="button"

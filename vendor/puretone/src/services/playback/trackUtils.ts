@@ -1,5 +1,11 @@
 import type { Song } from '@/types/music';
 
+export function splitArtistNames(credit: string): string[] {
+  return credit.split(/[/／、&＆,，;；]|\b(?:feat|ft)\b\.?/i)
+    .map(name => name.trim())
+    .filter(name => name && name !== '未知歌手');
+}
+
 export function normalizeTrackText(value: string): string {
   return String(value || '')
     .toLowerCase()

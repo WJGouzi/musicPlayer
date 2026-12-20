@@ -23,6 +23,8 @@ export interface Song {
   releaseYear?: number;
   /** A listener explicitly added this item, even if FM discovery would exclude it. */
   queuedByUser?: boolean;
+  /** Overrides the queue source for automatic continuations and explicit user picks. */
+  autoRecommended?: boolean;
   id: string;
   hash: string;
   hash320?: string;

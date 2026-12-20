@@ -2908,7 +2908,8 @@ class EchoPlaybackService : MediaLibraryService() {
                     workingCatalog = workingCatalog + deduped
                     mainHandler.post {
                         if (currentPlayMode != "fm" || expectedSeq != currentTrackSeq ||
-                            nativeQueueCatalog.lastOrNull()?.id != catalogSnapshot.lastOrNull()?.id) return@post
+                            nativeQueueCatalog.lastOrNull()?.id != catalogSnapshot.lastOrNull()?.id ||
+                            deduped.any { FmRecommendationFilter.blocksArtist(it, excludedFmWorks) }) return@post
                         nativeQueueCatalog.addAll(deduped)
                         nativeAppendedFmTracks.addAll(deduped)
                     }
@@ -2955,7 +2956,7 @@ class EchoPlaybackService : MediaLibraryService() {
                     )
                     mainHandler.post {
                         if (expectedSeq != currentTrackSeq || !isPlayerReady()) return@post
-                        if (revision != upcomingRevision) return@post
+                        if (revision != upcomingRevision || nativeQueueCatalog.getOrNull(nextIdx)?.id != candidateTrack.id) return@post
                         if (replaceStaleSecond && queuedTracks.size >= 2) {
                             queuedTracks[1] = freshEntry
                         } else if (queuedTracks.size < 2) {
@@ -3115,7 +3116,8 @@ class EchoPlaybackService : MediaLibraryService() {
                     workingCatalog = workingCatalog + deduped
                     mainHandler.post {
                         if (currentPlayMode != "fm" || expectedSeq != currentTrackSeq ||
-                            nativeQueueCatalog.lastOrNull()?.id != catalogSnapshot.lastOrNull()?.id) return@post
+                            nativeQueueCatalog.lastOrNull()?.id != catalogSnapshot.lastOrNull()?.id ||
+                            deduped.any { FmRecommendationFilter.blocksArtist(it, excludedFmWorks) }) return@post
                         nativeQueueCatalog.addAll(deduped)
                         nativeAppendedFmTracks.addAll(deduped)
                     }
@@ -3170,6 +3172,7 @@ class EchoPlaybackService : MediaLibraryService() {
                     )
                     mainHandler.post {
                         if (expectedSeq != currentTrackSeq || !isPlayerReady()) return@post
+                        if (nativeQueueCatalog.getOrNull(nextIdx)?.id != candidateTrack.id) return@post
                         nativeQueueCursor = nextIdx
                         consecutiveNativeSkips = (tries - 1).coerceAtLeast(0)
                         PlaybackFlightRecorder.record(

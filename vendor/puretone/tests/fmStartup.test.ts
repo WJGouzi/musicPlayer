@@ -7,6 +7,8 @@ import { echoPlayer } from '@/native/echoPlayer';
 import { echoSystem } from '@/native/echoSystem';
 import { kugouApi } from '@/services/kugou/kugouEngine';
 import * as resolver from '@/services/playback/urlResolver';
+import { useBlockedArtistsStore } from '@/stores/blockedArtists';
+import { useSongList } from '@/composables/useSongList';
 import { usePlayerStore } from '@/stores/player';
 import { useStatsStore } from '@/stores/stats';
 import { useUiStore } from '@/stores/ui';
@@ -49,6 +51,130 @@ describe('Personal FM startup and queue ownership', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  const artist = { id: '23', name: '海 风' };
+  const duet = { ...song('duet'), artist: '甲 feat. 海　风' };
+
+  it('filters cached and incoming recommendations by catalogue ID or exact credit without hiding manual lists', async () => {
+    const blocks = useBlockedArtistsStore();
+    const daily = useSongList('recommendations');
+    const manual = useSongList();
+    const tracks: Song[] = [
+      duet,
+      { ...song('partial'), artist: '甲、海 风', artists: [{ id: '2', name: '甲' }] },
+      { ...song('alias'), artists: [{ id: '2', name: '甲' }, { ...artist, name: '曾用名' }] },
+      { ...song('namesake'), artist: artist.name, artists: [{ ...artist, id: '9' }] },
+      { ...song('longer'), artist: artist.name + '乐队' },
+      { ...song('external'), artist: artist.name, sourcePluginId: NETEASE_ID, artists: [{ ...artist, id: '9' }] },
+    ];
+    manual.value = daily.value = tracks;
+    await blocks.toggle(artist);
+    expect(daily.value.map(s => s.id)).toEqual(['namesake', 'longer']);
+    expect(manual.value).toEqual(tracks);
+    daily.value = [duet, song('new')];
+    expect(daily.value.map(s => s.id)).toEqual(['new']);
+    await blocks.toggle(artist);
+    expect(daily.value.map(s => s.id)).toEqual(['duet', 'new']);
+  });
+
+  it('checks FM picks before resolving and again when a late stream becomes playable', async () => {
+    const player = usePlayerStore();
+    const blocks = useBlockedArtistsStore();
+    const slow = deferred<ReturnType<typeof stream>>();
+    vi.mocked(resolver.resolvePlayableStream).mockImplementation(async item =>
+      item.id === 'duet' ? slow.promise : stream(item.id));
+    vi.mocked(kugouApi.getPersonalFm).mockResolvedValueOnce({
+      songs: [song('first'), duet, song('other')], markList: 'next',
+    });
+    const opened = player.playPersonalFm({ mode: 'small' });
+    await vi.advanceTimersByTimeAsync(0);
+    await opened;
+    expect(player.currentSong?.id).toBe('first');
+    await blocks.toggle(artist);
+    slow.resolve(stream('duet'));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(player.queue.map(s => s.id)).toEqual(['first', 'other']);
+    vi.spyOn(kugouApi, 'getFmStationSongs').mockResolvedValue([duet, song('station')]);
+    await player.playPersonalFm({ mode: 'radio', station: { fmid: '1', fmtype: 2, name: '电台' } });
+    expect(player.currentSong?.id).toBe('station');
+    expect(vi.mocked(resolver.resolvePlayableStream).mock.calls.filter(([s]) => s.id === 'duet')).toHaveLength(1);
+  });
+
+  it('prunes a live queue and native preload without dropping manual picks or restarting the stream', async () => {
+    const player = usePlayerStore();
+    const catalog = vi.spyOn(echoPlayer, 'syncFullQueueCatalog').mockResolvedValue(undefined);
+    const upcoming = vi.spyOn(echoPlayer, 'syncUpcomingTracks').mockResolvedValue(undefined);
+    await player.playQueue([{ ...duet, id: 'before' }, song('current'), duet,
+      { ...song('manual'), artist: artist.name, queuedByUser: true }, song('allowed')], 1, 'fm');
+    const queue = player.queue;
+    await useBlockedArtistsStore().toggle(artist);
+    expect(player.queue).toBe(queue);
+    expect(player.currentIndex).toBe(0);
+    expect(queue.map(s => s.id)).toEqual(['current', 'manual', 'allowed']);
+    expect(echoPlayer.load).toHaveBeenCalledTimes(1);
+    expect(upcoming).toHaveBeenCalledWith([], expect.any(Number));
+    expect(catalog.mock.lastCall?.[2]).toEqual(expect.arrayContaining(['artist-id:23', 'artist-name:海 风']));
+    expect(player.dislikedKeys.size).toBe(0);
+    await useBlockedArtistsStore().toggle(artist);
+    expect(catalog.mock.lastCall?.[2]).not.toContain('artist-id:23');
+  });
+
+  it.each([true, false])('skips the blocked daily pick while preserving play state (playing=%s)', async playing => {
+    const player = usePlayerStore();
+    await player.playQueue([duet, song('allowed')], 0, 'sequence', { source: 'daily', autoPlay: playing });
+    await useBlockedArtistsStore().toggle(artist);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.queue.map(s => s.id)).toEqual(['allowed']);
+    expect(echoPlayer.load).toHaveBeenLastCalledWith(expect.objectContaining({ songId: 'allowed', autoPlay: playing }));
+    await player.playQueue([duet], 0, undefined, { source: 'daily' });
+    expect(player.currentSong?.id).toBe('allowed');
+    await player.playQueue([duet], 0, undefined, { source: 'search' });
+    expect(player.currentSong?.id).toBe('duet');
+  });
+
+  it('restores the block before a saved FM queue, keeping the playhead and explicit next pick', async () => {
+    setActivePinia(createPinia());
+    const manual = { ...song('requested'), queuedByUser: true, artist: artist.name };
+    const saved = { queue: [duet, song('playing'), manual, { ...duet, id: 'later' }],
+      currentIndex: 1, source: 'fm', playMode: 'shuffle', positionMs: 35000 };
+    vi.spyOn(echoSystem, 'kvGetJson').mockImplementation(async (key, fallback) => {
+      if (key === 'local.blockedArtists.v1') return [artist];
+      if (key === 'player.queue.v1') return saved;
+      return fallback;
+    });
+    const player = usePlayerStore();
+    await player.hydrate();
+    expect(player.queue.map(s => s.id)).toEqual(['playing', 'requested']);
+    expect(player.currentSong?.id).toBe('playing');
+    expect(player.currentTimeMs).toBe(35000);
+  });
+
+  it('refills when a block removes the current FM singer and the entire tail', async () => {
+    const player = usePlayerStore();
+    player.queue = [duet, { ...song('solo'), artist: artist.name }];
+    player.queueSource = 'fm';
+    player.currentIndex = 0;
+    player.isPlaying = true;
+    vi.mocked(kugouApi.getPersonalFm).mockResolvedValueOnce({ songs: [duet, song('fresh')], markList: '' });
+    await useBlockedArtistsStore().toggle(artist);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.currentSong?.id).toBe('fresh');
+    expect(player.queue.map(s => s.id)).toEqual(['fresh']);
+    expect(player.isPlaying).toBe(true);
+  });
+
+  it('filters automatic additions to a manual queue including new-song fallback', async () => {
+    const player = usePlayerStore();
+    player.queue = [{ ...song('picked'), artist: artist.name, mixSongId: 123 }];
+    player.currentIndex = 0;
+    await useBlockedArtistsStore().toggle(artist);
+    vi.mocked(kugouApi.getRelatedSongs).mockResolvedValueOnce([duet, song('ok')]);
+    vi.spyOn(kugouApi, 'getNewSongs').mockResolvedValueOnce([{ ...song('fallback'), artist: artist.name }]);
+    await player.fillShortQueue();
+    expect(player.queue.map(s => s.id)).toEqual(['picked', 'ok']);
+    await useBlockedArtistsStore().toggle({ id: '9', name: '测试歌手' });
+    expect(player.queue.map(s => s.id)).toEqual(['picked']);
   });
 
   it('counts one play at 3000 active milliseconds, ignoring skips, seek position and duplicate events', async () => {

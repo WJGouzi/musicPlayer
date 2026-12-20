@@ -31,7 +31,7 @@ const network = useNetworkStore();
 const player = usePlayerStore();
 const { t } = useI18n();
 const { compactTitleOpacity, headerGlassActive, onScroll } = useCollapsingTitle();
-const songs = useSongList();
+const songs = useSongList('recommendations');
 const refinePlayability = createPlayabilityRefiner();
 const loading = ref(true);
 const loadError = ref(false);
@@ -214,6 +214,9 @@ function toggleDailyPlay() {
         </button>
       </div>
 
+      <p v-else-if="!songs.length" class="px-5 py-14 text-center text-[13.5px] text-[var(--text-secondary)]">
+        {{ t('search.noResults') }}
+      </p>
       <div v-else class="px-2 md:px-4">
         <SongRow
           v-for="(song, idx) in songs"

@@ -29,6 +29,8 @@ data class NativeKugouSession(
     fun hasValidDeviceIdentity(): Boolean = mid.isNotBlank()
 }
 
+data class NativeArtistRef(val id: String, val name: String)
+
 data class NativeCatalogTrack(
     val id: String,
     val hash: String,
@@ -50,6 +52,7 @@ data class NativeCatalogTrack(
     val externalHeaders: Map<String, String> = emptyMap(),
     val externalCacheKey: String? = null,
     val externalVipCheck: JSONObject? = null,
+    val artists: List<NativeArtistRef> = emptyList(),
 ) {
     fun toMetadataPayload(): TrackMetadataPayload = TrackMetadataPayload(
         title = title.ifBlank { "未知歌曲" },
@@ -1006,6 +1009,29 @@ object NativeTrackResolver {
         }
     }
 
+    private fun fmArtists(item: JSONObject, credit: String): List<NativeArtistRef> {
+        val base = item.optJSONObject("base")
+        for (list in listOf(item.optJSONArray("singerinfo"), item.optJSONArray("Singers"),
+            item.optJSONArray("authors"), base?.optJSONArray("authors"))) {
+            if (list == null) continue
+            val refs = (0 until list.length()).mapNotNull { i ->
+                val a = list.optJSONObject(i) ?: return@mapNotNull null
+                val name = a.optString("name").ifBlank { a.optString("author_name") }.ifBlank { a.optString("singername") }
+                val id = a.optString("id").ifBlank { a.optString("author_id") }
+                    .ifBlank { a.optString("singerid") }.ifBlank { a.optString("SingerID") }
+                if (name.isBlank()) null else NativeArtistRef(id.trim(), name.trim())
+            }
+            if (refs.isNotEmpty()) return refs
+        }
+        val ids = item.optString("author_id").ifBlank { item.optString("singerid") }
+            .ifBlank { item.optString("SingerId") }.ifBlank { base?.optString("author_id").orEmpty() }
+        if (ids.isBlank()) return emptyList()
+        val parts = ids.split(',', '，', '/')
+        return FmRecommendationFilter.artistNames(credit).mapIndexed { index, name ->
+            NativeArtistRef(parts.getOrNull(index).orEmpty().trim(), name)
+        }
+    }
+
     fun parsePersonalFmResponse(rawJson: String): List<NativeCatalogTrack> {
         return try {
             val root = JSONObject(rawJson)
@@ -1026,13 +1052,16 @@ object NativeTrackResolver {
                     .ifEmpty { item.optString("ori_audio_name", "").trim() }
                     .ifEmpty { item.optString("filename", "").trim() }
                 val rawArtist = item.optString("author_name", "").trim()
+                    .ifEmpty { item.optJSONObject("base")?.optString("author_name").orEmpty().trim() }
                     .ifEmpty { item.optString("singername", "").trim() }
+                    .ifEmpty { item.optString("SingerName", "").trim() }
+                val artists = fmArtists(item, rawArtist)
                 val title = if (rawArtist.isNotEmpty() && rawTitle.startsWith("$rawArtist - ")) {
                     rawTitle.removePrefix("$rawArtist - ").trim()
                 } else {
                     rawTitle.ifEmpty { "未知歌曲" }
                 }
-                val artist = rawArtist.ifEmpty { "未知歌手" }
+                val artist = rawArtist.ifEmpty { artists.joinToString(" / ") { it.name } }.ifEmpty { "未知歌手" }
                 val album = item.optString("album_name", "").trim()
                 val cover = item.optString("sizable_cover", "").trim()
                     .ifEmpty { item.optString("union_cover", "").trim() }
@@ -1060,6 +1089,7 @@ object NativeTrackResolver {
                         hashHigh = item.optString("hash_high", "").trim().ifEmpty { item.optString("highhash", "").trim() },
                         title = title,
                         artist = artist,
+                        artists = artists,
                         album = album,
                         coverUrl = cover,
                         durationMs = durMs,

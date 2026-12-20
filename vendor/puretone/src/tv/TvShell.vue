@@ -98,11 +98,11 @@ const activeModal = ref<TvModalId>('');
 const ktvOpen = ref(false);
 
 // Home / Browse Data
-const dailySongs = useSongList();
-const newSongs = useSongList();
+const dailySongs = useSongList('recommendations');
+const newSongs = useSongList('recommendations');
 const rankCharts = useRankList();
 const activeChart = ref<RankChartSummary | null>(null);
-const activeChartSongs = useSongList();
+const activeChartSongs = useSongList('recommendations');
 const refineChart = createRankRefiner();
 const activeChartTotal = ref(0);
 const activeChartLoading = ref(false);
@@ -176,10 +176,10 @@ const cloudStatusText = computed(() => {
   return total > 0 ? `共 ${total} 首` : '';
 });
 
-function shufflePlayTvTracks(list: Song[]) {
+function shufflePlayTvTracks(list: Song[], source?: string) {
   if (!list.length) return;
   const idx = Math.floor(Math.random() * list.length);
-  void player.playQueue(list, idx, 'shuffle');
+  void player.playQueue(list, idx, 'shuffle', { source });
 }
 
 function onTvCanvasScroll(ev: Event) {
@@ -473,7 +473,7 @@ async function loadHomeData() {
 
 async function playHeroAction() {
   if (dailySongs.value.length) {
-    void player.playQueue(dailySongs.value, 0);
+    void player.playQueue(dailySongs.value, 0, undefined, { source: 'daily' });
     return;
   }
   if (player.queue.length) {
@@ -847,7 +847,7 @@ onUnmounted(() => {
                 data-tv-focusable
                 data-tv-chart-play-all
                 :disabled="!activeChartSongs.length"
-                @click="activeChartSongs.length && player.playQueue(activeChartSongs, 0)"
+                @click="activeChartSongs.length && player.playQueue(activeChartSongs, 0, undefined, { source: 'rank:' + activeChart.rankId })"
               >
                 <Icon :icon="iconPlayerPlayFilled" class="w-4.5 h-4.5" />
                 <span>播放全部</span>
@@ -857,7 +857,7 @@ onUnmounted(() => {
                 class="tv-btn-glass tv-focusable"
                 data-tv-focusable
                 :disabled="!activeChartSongs.length"
-                @click="shufflePlayTvTracks(activeChartSongs)"
+                @click="shufflePlayTvTracks(activeChartSongs, 'rank:' + activeChart.rankId)"
               >
                 <Icon :icon="iconArrowsShuffle" class="w-4.5 h-4.5" />
                 <span>随机播放</span>
@@ -890,7 +890,7 @@ onUnmounted(() => {
                 :class="{ 'is-playing': player.currentSong?.id === s.id }"
                 data-tv-focusable
                 @focus="chartSlice.ensureIndexVisible(idx)"
-                @click="player.playQueue(activeChartSongs, idx)"
+                @click="player.playQueue(activeChartSongs, idx, undefined, { source: 'rank:' + activeChart.rankId })"
               >
                 <span class="w-7 text-center text-[13.5px] font-mono tabular-nums text-white/50 shrink-0">{{ idx + 1 }}</span>
                 <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="w-11 h-11 rounded-lg object-cover shrink-0" />
@@ -1035,7 +1035,7 @@ onUnmounted(() => {
                 type="button"
                 class="tv-poster-btn tv-focusable"
                 data-tv-focusable
-                @click="player.playQueue(newSongs, idx)"
+                @click="player.playQueue(newSongs, idx, undefined, { source: 'new-songs' })"
               >
                 <div class="tv-poster-art-wrap">
                   <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="tv-poster-img" />
@@ -1085,7 +1085,7 @@ onUnmounted(() => {
                 class="tv-track-item tv-focusable"
                 :class="{ 'is-playing': player.currentSong?.id === s.id }"
                 data-tv-focusable
-                @click="player.playQueue(dailySongs.length ? dailySongs : player.queue, idx)"
+                @click="dailySongs.length ? player.playQueue(dailySongs, idx, undefined, { source: 'daily' }) : player.playQueueItem(idx)"
               >
                 <img v-if="s.coverUrl" :src="s.coverUrl" alt="" class="w-11 h-11 rounded-lg object-cover shrink-0" />
                 <span v-else class="w-11 h-11 rounded-lg bg-white/10 flex items-center justify-center shrink-0">

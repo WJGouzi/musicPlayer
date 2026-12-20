@@ -9,6 +9,7 @@ import { useHomeSongRows } from '@/composables/useHomeSongRows';
 import { useI18n } from '@/i18n';
 import { kugouApi, type RankChartSummary } from '@/services/kugou/kugouEngine';
 import { useNetworkStore } from '@/stores/network';
+import { useBlockedArtistsStore } from '@/stores/blockedArtists';
 import { usePlayerStore } from '@/stores/player';
 import { withDeadline } from '@/services/playback/streamPreparation';
 import { rankPreview } from '@/services/playback/rankPlayability';
@@ -20,11 +21,12 @@ const emit = defineEmits<{ open: []; detail: [chart: RankChartSummary] }>();
 const { t } = useI18n();
 const { describe, play } = useHomeSongRows();
 const player = usePlayerStore();
+const blocked = useBlockedArtistsStore();
 const network = useNetworkStore();
 const candidates = new Map<number, Song[]>();
 const previews = ref<Record<number, Song[]>>({});
 const finished = ref(new Set<number>());
-const groups = computed(() => props.charts.map(chart => player.filterDislikedSongs(previews.value[chart.rankId] || [])));
+const groups = computed(() => props.charts.map(chart => player.filterRecommendedSongs(previews.value[chart.rankId] || [])));
 const pending = new Map<number, symbol>();
 let active = true;
 
@@ -46,10 +48,10 @@ async function load(id: number, reuse = false) {
       tracks = result?.songs.slice(0, 12) || [];
       candidates.set(id, tracks);
     }
-    const previousLength = player.filterDislikedSongs(previews.value[id] || []).length;
-    const final = await rankPreview(player.filterDislikedSongs(tracks), current, rows => {
+    const previousLength = player.filterRecommendedSongs(previews.value[id] || []).length;
+    const final = await rankPreview(player.filterRecommendedSongs(tracks), current, rows => {
       if (rows.length >= previousLength) previews.value[id] = rows;
-    }, song => !player.isSongDisliked(song));
+    }, song => !player.isSongDisliked(song) && !blocked.blocks(song));
     if (current()) previews.value[id] = final;
   } catch {
     // Keep the previous verified rows on network failure. The detail link stays available.
@@ -81,9 +83,10 @@ watch(shortVideoHotSnapshot, () => {
     void load(SHORT_VIDEO_ID);
   }
 });
-watch(() => player.dislikedKeys, (next, previous) => {
+watch([() => player.dislikedKeys, () => blocked.keys], ([next, artists], [previous, previousArtists]) => {
   for (const { rankId } of props.charts) {
-    if (next.size < previous.size || previews.value[rankId]?.some(song => player.isSongDisliked(song))) {
+    if (next.size < previous.size || artists.size < previousArtists.size ||
+        previews.value[rankId]?.some(song => player.isSongDisliked(song) || blocked.blocks(song))) {
       finished.value.delete(rankId);
       void load(rankId, true);
     }

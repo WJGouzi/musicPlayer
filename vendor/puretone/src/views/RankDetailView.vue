@@ -33,7 +33,7 @@ const rankCover = computed(() => String(route.query.cover || ''));
 const rankIntro = computed(() => String(route.query.intro || ''));
 const rankFreq = computed(() => String(route.query.freq || ''));
 
-const songs = useSongList();
+const songs = useSongList('recommendations');
 const refinePlayability = createRankRefiner();
 const total = ref(0);
 const page = ref(1);

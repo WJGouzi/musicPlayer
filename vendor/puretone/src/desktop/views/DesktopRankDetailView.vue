@@ -29,7 +29,7 @@ const rankCover = computed(() => String(route.query.cover || ''));
 const rankIntro = computed(() => String(route.query.intro || ''));
 const rankFreq = computed(() => String(route.query.freq || ''));
 
-const songs = useSongList();
+const songs = useSongList('recommendations');
 const rawSongs = ref<Song[]>([]);
 const refineRank = createRankRefiner();
 const total = ref(0);
@@ -120,7 +120,7 @@ onMounted(() => void loadInitial());
         :track-count="songs.length"
         :syncing="loading"
         :show-sync="true"
-        @play-all="filteredSongs.length && player.playQueue(filteredSongs, 0)"
+        @play-all="filteredSongs.length && player.playQueue(filteredSongs, 0, undefined, { source: 'rank:' + rankId })"
         @manual-sync="loadInitial()"
       />
 
@@ -157,7 +157,7 @@ onMounted(() => void loadInitial());
           :scroll-container="scrollRef"
           :show-rank-medal="!filterQuery.trim()"
           :empty-text="t('desktop.table.empty')"
-          @play="(_, idx) => player.playQueue(filteredSongs, idx)"
+          @play="(_, idx) => player.playQueue(filteredSongs, idx, undefined, { source: 'rank:' + rankId })"
         />
 
         <div v-if="hasMore && !filterQuery.trim()" class="-mt-20 pb-28 text-center">

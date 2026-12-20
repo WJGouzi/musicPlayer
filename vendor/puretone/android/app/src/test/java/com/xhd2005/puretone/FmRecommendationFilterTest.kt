@@ -2,12 +2,31 @@ package com.xhd2005.puretone
 
 import com.xhd2005.puretone.player.FmRecommendationFilter
 import com.xhd2005.puretone.player.NativeCatalogTrack
+import com.xhd2005.puretone.player.NativeTrackResolver
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FmRecommendationFilterTest {
     private fun track(hash: String, title: String = hash, artist: String = "Singer", songId: Long = 0) =
         NativeCatalogTrack(id = hash, hash = hash, title = title, artist = artist, mixSongId = songId)
+
+    @Test
+    fun filtersArtistIdsAndCollaborationsBeforeSelectingScreenOffFmTracks() {
+        val tracks = NativeTrackResolver.parsePersonalFmResponse("""
+            {"data":{"song_list":[
+                {"hash":"0000000000000001","songname":"别名","author_name":"曾用名","author_id":23},
+                {"hash":"0000000000000002","songname":"合唱","authors":[{"id":2,"name":"甲"},{"id":23,"name":"乙"}]},
+                {"hash":"0000000000000003","songname":"客串","singername":"甲 feat. Ｓinger"},
+                {"hash":"0000000000000004","songname":"同名","author_name":"Singer","author_id":99},
+                {"hash":"0000000000000005","songname":"不同歌手","author_name":"Singer Band"}
+            ]}}
+        """.trimIndent())
+        assertEquals(5, tracks.size)
+        val exclusions = setOf("artist-id:23", "artist-name:singer")
+        assertEquals(listOf("同名", "不同歌手"),
+            FmRecommendationFilter.fresh(tracks, emptyList(), excludedWorks = exclusions).map { it.title })
+        assertEquals(5, FmRecommendationFilter.fresh(tracks, emptyList()).size)
+    }
 
     @Test
     fun excludesLikedOriginalsAcrossSourcesAndDeduplicatesAdjacentCopies() {

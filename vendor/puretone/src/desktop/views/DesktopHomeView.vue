@@ -50,11 +50,11 @@ const network = useNetworkStore();
 const desktop = useDesktopStore();
 const { t, effectiveLocale } = useI18n();
 
-const dailySongs = useSongList();
+const dailySongs = useSongList('recommendations');
 const rankCharts = useRankList();
-const newSongs = useSongList();
+const newSongs = useSongList('recommendations');
 const topPlaylists = ref<PlaylistSummary[]>([]);
-const followNewSongs = useSongList();
+const followNewSongs = useSongList('recommendations');
 const playlists = computed(() => playlistsStore.playlists);
 const favoritePlaylist = computed(() => playlists.value.find((p) => p.isFavorite) || null);
 const loadingDiscovery = ref(false);
@@ -416,7 +416,7 @@ watch(
                   type="button"
                   class="w-10 h-10 rounded-full border border-white/25 bg-white/20 hover:bg-white text-white hover:text-[#111318] backdrop-blur-md flex items-center justify-center cursor-pointer transition-all duration-120 shrink-0 shadow-md"
                   :title="t('desktop.hero.playAll')"
-                  @click.stop="dailySongs.length ? player.playQueue(dailySongs, 0) : router.push('/daily')"
+                  @click.stop="dailySongs.length ? player.playQueue(dailySongs, 0, undefined, { source: 'daily' }) : router.push('/daily')"
                 >
                   <Icon :icon="iconPlayerPlayFilled" class="w-4.5 h-4.5 translate-x-[0.5px]" />
                 </button>
@@ -723,7 +723,7 @@ watch(
               v-if="newSongs.length"
               type="button"
               class="h-7 px-3 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer transition-colors duration-120"
-              @click="player.playQueue(newSongs, 0)"
+              @click="player.playQueue(newSongs, 0, undefined, { source: 'new-songs' })"
             >
               <Icon :icon="iconPlayerPlayFilled" class="w-3 h-3 am-accent-text" />
               <span>{{ t('desktop.hero.playAll') }}</span>
@@ -747,7 +747,7 @@ watch(
             v-for="(song, idx) in newSongs.slice(0, 10)"
             :key="song.hash || `${song.id}-${idx}`"
             class="group h-[58px] px-2.5 rounded-[11px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors duration-120"
-            @click="player.playQueue(newSongs, idx)"
+            @click="player.playQueue(newSongs, idx, undefined, { source: 'new-songs' })"
             @contextmenu.prevent="onNewSongContextMenu(song, $event)"
           >
             <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] shrink-0">
@@ -827,7 +827,7 @@ watch(
           <button
             type="button"
             class="h-7 px-3 rounded-full border border-[var(--hairline)] bg-[var(--bg-card)] hover:bg-[var(--dt-hover-row)] text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer transition-colors duration-120"
-            @click="player.playQueue(followNewSongs, 0)"
+            @click="player.playQueue(followNewSongs, 0, undefined, { source: 'new-songs' })"
           >
             <Icon :icon="iconPlayerPlayFilled" class="w-3 h-3 am-accent-text" />
             <span>{{ t('desktop.hero.playAll') }}</span>
@@ -838,7 +838,7 @@ watch(
             v-for="(song, idx) in followNewSongs.slice(0, 8)"
             :key="`fnew-${song.hash || song.id}-${idx}`"
             class="group h-[58px] px-2.5 rounded-[11px] hover:bg-[var(--dt-hover-row)] flex items-center gap-3 cursor-pointer transition-colors duration-120"
-            @click="player.playQueue(followNewSongs, idx)"
+            @click="player.playQueue(followNewSongs, idx, undefined, { source: 'new-songs' })"
             @contextmenu.prevent="onNewSongContextMenu(song, $event)"
           >
             <div class="relative w-11 h-11 rounded-[9px] overflow-hidden bg-[var(--bg-subtle)] shrink-0">
