@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { Icon } from '@iconify/vue';
 import iconRadio from '@iconify/icons-tabler/radio';
 import iconRefresh from '@iconify/icons-tabler/refresh';
@@ -9,14 +10,17 @@ import { usePlayerStore } from '@/stores/player';
 import { useStationSortReveal } from '@/composables/useStationSortReveal';
 import { useStationsStore } from '@/stores/stations';
 import { stationVisualFor } from '@/utils/stationVisual';
+import { seededShuffle } from '@/utils/shuffle';
 import type { FmStationItem } from '@/services/kugou/kugouEngine';
 import HomeMediaShelf from './HomeMediaShelf.vue';
 
+const props = defineProps<{ shuffleSeed?: number }>();
 const { t } = useI18n();
 const router = useRouter();
 const player = usePlayerStore();
 const radio = useStationsStore();
 const { sortVisible, stationEvents, close } = useStationSortReveal();
+const displayStations = computed(() => seededShuffle(radio.stations, props.shuffleSeed || 0));
 function openSort() {
   close();
   void router.push('/stations/sort');
@@ -42,7 +46,7 @@ function describe(st: FmStationItem, index: number) {
 <template>
   <HomeMediaShelf
     kind="stations" data-home-stations-entry v-on="stationEvents" :title="t('home.stations')"
-    :items="radio.stations" :describe="describe"
+    :items="displayStations" :describe="describe"
     @open="router.push('/stations')" @play="radio.play(radio.stations[$event])"
   >
     <template #actions>

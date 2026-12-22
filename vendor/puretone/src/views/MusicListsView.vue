@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import TingYuLoadMore from '@/components/TingYuLoadMore.vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import back from '@iconify/icons-tabler/chevron-left';
@@ -227,7 +228,12 @@ function start(song?: Song) {
           <template v-else>
             <SongRow v-for="s in visible.slice(0, limit)" :key="getTrackKey(s)" :song="s" hide-source @play="start" />
           </template>
-          <button v-if="visible.length > limit" class="w-full h-12 am-accent-text" @click="limit += 80">加载更多</button>
+          <TingYuLoadMore
+            v-if="visible.length > limit"
+            :has-more="true"
+            action-label="加载更多"
+            @load="limit += 80"
+          />
           <div v-if="!visible.length && !editing" class="empty">{{ query ? '没有匹配的歌曲' : item.count ? '部分歌曲暂不可用，请刷新歌单' : '也可以从歌曲的「···」菜单加入歌单' }}</div>
         </template>
       </div>

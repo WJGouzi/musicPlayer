@@ -26,6 +26,7 @@ const ui = useUiStore();
 const { t, effectiveLocale } = useI18n();
 
 const scrollRef = ref<HTMLElement | null>(null);
+const pickerRef = ref<HTMLElement | null>(null);
 const previewCanvasRef = ref<HTMLCanvasElement | null>(null);
 const previewReady = ref(false);
 const loading = ref(false);
@@ -74,13 +75,29 @@ const selectedItems = computed<PosterLyricItem[]>(() =>
     .filter((i) => Boolean(i.text)),
 );
 
+function isSameSong(a?: typeof song.value, b?: typeof player.currentSong) {
+  if (!a || !b) return false;
+  if (a.hash && b.hash) return a.hash === b.hash;
+  if (a.id && b.id) return a.id === b.id;
+  return false;
+}
+
+function scrollToSelectedLyric() {
+  const container = pickerRef.value;
+  if (!container || !selectedIndices.value.length) return;
+  const firstIdx = Math.min(...selectedIndices.value);
+  const el = container.querySelector<HTMLElement>(`[data-lyric-idx="${firstIdx}"]`);
+  if (!el) return;
+  const targetTop = Math.max(0, el.offsetTop - container.clientHeight / 2 + el.offsetHeight / 2);
+  container.scrollTop = targetTop;
+}
+
 function pickDefaultLines(all: LyricLine[]) {
   if (!all.length) {
     selectedIndices.value = [];
     return;
   }
-  const isCurrent =
-    song.value && player.currentSong && song.value.hash === player.currentSong.hash;
+  const isCurrent = isSameSong(song.value, player.currentSong);
   let anchor = 0;
   if (isCurrent && player.currentTimeMs > 0) {
     for (let i = 0; i < all.length; i += 1) {
@@ -172,14 +189,14 @@ watch(
     previewReady.value = false;
 
     const isCurrent = Boolean(
-      player.currentSong &&
-        s.hash === player.currentSong.hash &&
+      isSameSong(s, player.currentSong) &&
         player.lyrics.lines.length > 0,
     );
     if (isCurrent) {
       lines.value = player.lyrics.lines.filter((l) => l.text.trim().length > 0);
       pickDefaultLines(lines.value);
       await nextTick();
+      scrollToSelectedLyric();
       // Let the 440ms bottom sheet spring entrance clear its opening frames at full 120fps!
       schedulePreviewRender(180);
       return;
@@ -195,6 +212,8 @@ watch(
       if (ui.lyricPosterSong?.id !== s.id) return;
       lines.value = parsed.lines.filter((l) => l.text.trim().length > 0);
       pickDefaultLines(lines.value);
+      await nextTick();
+      scrollToSelectedLyric();
     } catch {
       lines.value = [];
     } finally {
@@ -390,10 +409,11 @@ watch(
               <div v-else-if="!lines.length" class="py-8 text-center text-[12.5px] text-[var(--text-secondary)]">
                 {{ t('poster.noLyrics') }}
               </div>
-              <div v-else class="flex-1 dt-scroll space-y-1.5 pr-2">
+              <div v-else ref="pickerRef" class="flex-1 dt-scroll space-y-1.5 pr-2">
                 <button
                   v-for="(line, idx) in lines"
                   :key="`${line.startMs}-${idx}`"
+                  :data-lyric-idx="idx"
                   type="button"
                   class="w-full px-3 py-2 rounded-xl text-left text-[13px] border-0 flex items-center justify-between gap-2 transition-colors cursor-pointer"
                   :class="
@@ -505,7 +525,7 @@ watch(
             </div>
 
             <!-- 100% Direct-Painted Live Canvas Preview (<4ms, zero PNG encoding stall!) -->
-            <div class="relative mx-auto w-full max-w-[266px] aspect-[1080/1520] rounded-[22px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center">
+            <div class="relative mx-auto w-full max-w-[218px] aspect-[1080/1520] rounded-[20px] overflow-hidden shadow-2xl bg-[#0b1336] flex items-center justify-center">
               <canvas
                 ref="previewCanvasRef"
                 class="w-full h-full block transition-opacity duration-220"
@@ -563,10 +583,19 @@ watch(
               <div v-else-if="!lines.length" class="py-4 text-center text-[12px] text-[var(--text-secondary)]">
                 {{ t('poster.noLyrics') }}
               </div>
-              <div v-else class="space-y-1.5 max-h-[175px] am-scroll pr-1">
+              <div
+                v-else
+                ref="pickerRef"
+                class="space-y-1.5 max-h-[220px] am-scroll pr-1 overscroll-contain"
+                @touchstart.stop
+                @touchmove.stop
+                @touchend.stop
+                @touchcancel.stop
+              >
                 <button
                   v-for="(line, idx) in lines"
                   :key="`${line.startMs}-${idx}`"
+                  :data-lyric-idx="idx"
                   type="button"
                   class="w-full px-3 py-2 rounded-xl text-left text-[13px] border-0 flex items-center justify-between gap-2 transition-colors"
                   :class="

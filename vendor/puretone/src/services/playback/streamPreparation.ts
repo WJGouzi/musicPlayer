@@ -1,11 +1,73 @@
 import type { AudioQuality, Song } from '@/types/music';
 import { resolvePlayableStream, type ResolvedStream } from './urlResolver';
 import { fmStreamChoice, preferFmVip } from './fmVip';
+import { useNetworkStore } from '@/stores/network';
 import { getTrackKey } from './trackUtils';
 
-export const PRELOAD_SIZE = 8;
+export const PRELOAD_SIZE = 12;
 export const REFILL_AT = PRELOAD_SIZE - 3;
-export const PREPARE_CONCURRENCY = 4;
+export const MAX_PREPARATIONS = 8;
+
+interface Link {
+  downlink?: number;
+  rtt?: number;
+  effectiveType?: string;
+  saveData?: boolean;
+}
+
+export function preparationLimit(weak: boolean, link?: Link): number {
+  if (weak || link?.saveData || /^(slow-2g|2g|3g)$/.test(link?.effectiveType ?? '') ||
+      (link?.downlink ?? Infinity) < 1.5 || (link?.rtt ?? 0) >= 500) return 2;
+  if ((link?.downlink ?? 0) >= 8 && (link?.rtt ?? 0) < 150) return MAX_PREPARATIONS;
+  return 6;
+}
+
+// One budget across providers, restored FM songs, refills and native staging.
+// Re-evaluate before dispatch, leaving existing reads intact when a link slows.
+export class PreparationPool {
+  private running = 0;
+  playbackSlow = false;
+  private readonly normal: (() => void)[] = [];
+  private readonly upcoming: (() => void)[] = [];
+
+  constructor(private readonly limit: () => number) {}
+
+  private pump() {
+    while (this.running < (this.playbackSlow ? 2 : this.limit())) {
+      const next = this.upcoming.shift() ?? this.normal.shift();
+      if (!next) break;
+      this.running++;
+      next();
+    }
+  }
+
+  run(work: () => Promise<void>, urgent = false): Promise<void> {
+    return new Promise((resolve, reject) => {
+      (urgent ? this.upcoming : this.normal).push(() => {
+        work().then(resolve, reject).finally(() => {
+          this.running--;
+          this.pump();
+        });
+      });
+      this.pump();
+    });
+  }
+}
+
+const pools = new WeakMap<object, PreparationPool>();
+
+export function preparationPool() {
+  const network = useNetworkStore();
+  let pool = pools.get(network);
+  if (!pool) {
+    pool = new PreparationPool(() => {
+      const connection = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { connection?: Link }).connection;
+      return preparationLimit(!network.isOnline || network.isWeakNetwork, connection);
+    });
+    pools.set(network, pool);
+  }
+  return pool;
+}
 
 export function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {

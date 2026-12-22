@@ -4,7 +4,7 @@ import { kugouApi } from '@/services/kugou/kugouEngine';
 import { extractUrlsFromPayload, getTrackKey } from './trackUtils';
 import { pluginRuntime } from '@/services/plugins/pluginRuntime';
 import { fmStreamChoice } from './fmVip';
-import { officialCheck } from './vipUsage';
+import { officialCheck, sameFmRecording } from './vipUsage';
 import { neteaseAccount, type PlaybackCheck } from './neteaseUsage';
 
 export class NoPlayableSourceError extends Error {
@@ -966,6 +966,44 @@ export async function resolvePlayableStream(
       }
     } catch {
       // fall through cleanly to external audio.resolver plugins
+    }
+  }
+
+  // 1b. For Netease-origin tracks without a KuGou hash: if Netease itself had no playable stream
+  // in step 0c, try matching the exact recording in KuGou catalog before falling back to other plugins.
+  if (
+    !options.officialOnly &&
+    !skipOfficialRetries &&
+    !song.hash &&
+    originPluginId === 'melune-netease-cloud' &&
+    song.title &&
+    song.artist &&
+    !song.isCloudTrack &&
+    !song.localFilePath
+  ) {
+    try {
+      const searchRes = await kugouApi.searchSongs(`${song.title} ${song.artist}`, 1, 8);
+      const candidates = (searchRes?.songs || []).filter((row) => row.hash && sameFmRecording(song, row));
+      const triedHashes = new Set<string>();
+      for (const candidate of candidates) {
+        const hashKey = candidate.hash.toLowerCase();
+        if (triedHashes.has(hashKey)) continue;
+        if (triedHashes.size >= 2) break;
+        triedHashes.add(hashKey);
+        const kgStream = await resolvePlayableStream(candidate, preferredQuality, { officialOnly: true }).catch(
+          () => null,
+        );
+        if (kgStream && kgStream.url && classifyAudioSourceBucket(kgStream.sourceTag, kgStream.isUnblocked) !== 'trial') {
+          const matchedRes: ResolvedStream = {
+            ...kgStream,
+            cacheKey: buildAudioCacheKey(song, kgStream.quality, kgStream.sourceTag, kgStream.isUnblocked),
+          };
+          setCachedResolvedStream(song, preferredQuality, matchedRes);
+          return matchedRes;
+        }
+      }
+    } catch {
+      // fall through cleanly to other external audio.resolver plugins
     }
   }
 

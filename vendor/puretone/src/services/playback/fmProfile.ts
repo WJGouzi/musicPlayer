@@ -1,6 +1,6 @@
 import type { Song } from '@/types/music';
 import { filterFreshFmSongs, fmWorkKeys } from './fmRecommendations';
-import { normalizeTrackText } from './trackUtils';
+import { normalizeTrackText, splitArtistNames } from './trackUtils';
 
 const DAY = 86_400_000;
 export const FM_PROFILE_KEY = 'player.fm.profile.v1';
@@ -18,8 +18,9 @@ export function readProfile(saved?: Partial<FmProfile> | null): FmProfile {
 }
 
 export function fmArtists(song: Song) {
-  const names = song.artists?.length ? song.artists.map(x => x.name) : String(song.artist || '').split(/\s*(?:[/、&，,;；]|\bfeat\.?)\s*/iu);
-  return [...new Set(names.map(normalizeTrackText).filter(x => x && !/^(?:未知歌手|群星|variousartists|unknown)$/.test(x)))];
+  const names = new Set([...(song.artists || []).map(a => a.name), ...splitArtistNames(song.artist || '')]);
+  return [...new Set([...names].map(name => (name || '').normalize('NFKC').toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '')).filter(x => x && !/^(?:未知歌手|群星|variousartists|unknown)$/.test(x)))];
 }
 
 export function fmTags(song: Song) {

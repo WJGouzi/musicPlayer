@@ -59,6 +59,8 @@ const PRE_FM_BUNDLES: Record<string, string> = {
   "melune-qishui-music": "d336cff56deee29d79f6ea95873707b4ef707141233c7f794317dae0acf79c27"
 };
 const STOCK_NETEASE = new Set([
+  '8774171d29ef87eea5e0e960494354a2244e5f108fc4e5f188485224ff906e19', // 1.2.6 before personal FM
+  'b3dc3034dfdcc3e141d8dfe70af88777969e234115714994d4b599de54529282', // original personal FM bundle
   '84cbc04d6598d0c43770f4985f7de3fc9ebaa850101ddf593b492baeebd8d7ba', // 扩大 FM 同版本搜索前的内置版本
   '71849b84a5d472fcb26763210212389a7f913c0cba7539f58f197bf2f1d12ecd', // 歌单预览前的内置版本
   'ad47833d50b703dc1a5b3332175f6c518a3c309b1159283a76654a1ecdd83040', // 原版红心同步

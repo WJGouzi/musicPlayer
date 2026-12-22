@@ -13,6 +13,7 @@ import iconPlayerPauseFilled from '@iconify/icons-tabler/player-pause-filled';
 import iconRefresh from '@iconify/icons-tabler/refresh';
 import type { Song } from '@/types/music';
 import { loadMoreShortVideoHot, loadShortVideoHot, shortVideoHotSnapshot } from '@/services/kugou/shortVideoHot';
+import TingYuLoadMore from '@/components/TingYuLoadMore.vue';
 import { isFreshRank, RANK_BATCH_SIZE, readHotRankPreview, saveHotRankPreview } from '@/services/playback/hotRank';
 import { createRankRefiner } from '@/services/playback/rankPlayability';
 import { useNetworkStore } from '@/stores/network';
@@ -274,21 +275,13 @@ watch(
               @play="player.playQueue(songs, idx, undefined, { source: 'shortvideo' })"
             />
           </div>
-          <div
-            class="py-5 flex items-center justify-center gap-2 text-[12.5px] text-[var(--text-secondary)]"
-          >
-            <template v-if="loadingMore">
-              <span
-                class="inline-block w-4 h-4 rounded-full border-2 border-[var(--hairline)] border-t-[var(--accent)] animate-spin"
-                aria-hidden="true"
-              />
-              <span>加载中…</span>
-            </template>
-            <button v-else-if="hasMore" type="button" class="am-accent-text border-0 bg-transparent p-2" @click="loadMore">
-              {{ t('common.loadMore') }}
-            </button>
-            <span v-else>已加载全部 {{ songs.length }} 首</span>
-          </div>
+          <TingYuLoadMore
+            :loading="loadingMore"
+            :has-more="hasMore"
+            :action-label="t('common.loadMore')"
+            :done-label="`已加载全部 ${songs.length} 首`"
+            @load="loadMore"
+          />
         </div>
       </div>
     </PullToRefresh>

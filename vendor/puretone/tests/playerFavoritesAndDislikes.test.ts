@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   write: vi.fn(async () => {}),
   toast: vi.fn(),
 }));
+vi.mock('@/native/echoHttp', () => ({
+  nativeHttpRequest: vi.fn(async () => ({ status: 206, body: btoa('ID3audio'), headers: { 'content-type': 'audio/mpeg' } })),
+}));
 vi.mock('@/native/echoPlayer', () => ({
   echoPlayer: new Proxy({
     load: mocks.load, pause: mocks.pause, setFavoriteState: mocks.favorite,
@@ -230,6 +233,8 @@ describe('Immediate anonymous favorite and dislike actions', () => {
     await Promise.all([action, repeated]);
     expect(player.currentSong?.hash).toBe('second');
     expect(player.isSongDisliked(song('second'))).toBe(false);
+    // The player advances immediately. Coalesce the two queue mutations before paging.
+    await vi.advanceTimersByTimeAsync(100);
     expect(mocks.feedback.mock.calls.map(([request]) => [request.songPoolId, request.action])).toEqual([
       [0, 'garbage'], [0, 'play'], [1, 'login'], [2, 'login'],
     ]);

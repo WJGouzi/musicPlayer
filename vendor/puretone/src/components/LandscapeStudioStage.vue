@@ -28,7 +28,8 @@ import iconTrash from '@iconify/icons-tabler/trash';
 import iconX from '@iconify/icons-tabler/x';
 import type { SongClimaxRange } from '@/types/music';
 import { openArtistProfileFromSong } from '@/services/playback/artistNavigation';
-import { computeQueueWindow, stepCriticallyDampedSpring } from '@/utils/heroMorph';
+import { useQueueViewport } from '@/composables/useQueueViewport';
+import { stepCriticallyDampedSpring } from '@/utils/heroMorph';
 import { usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
@@ -541,13 +542,8 @@ const playModeLabel = computed(() => {
   return t('np.mode.sequence');
 });
 
-const visibleQueueItems = computed(() => {
-  const win = computeQueueWindow(player.queue.length, player.currentIndex, 12, 40);
-  return player.queue.slice(win.start, win.end).map((item, offset) => ({
-    item,
-    index: win.start + offset,
-  }));
-});
+const queueVisible = computed(() => props.active && mode.value === 'studio' && rightPane.value === 'queue');
+const { queueScrollRef, upcomingCount, visibleQueueItems, onQueueScroll } = useQueueViewport(queueVisible, 40);
 
 async function openCurrentArtist() {
   const s = player.currentSong;
@@ -825,7 +821,7 @@ onUnmounted(() => {
               <div class="flex items-center justify-between gap-2 pb-2 shrink-0">
                 <div class="text-[13.5px] font-bold text-white">
                   {{ t('np.upNext') }}
-                  <span class="text-[11px] font-normal text-white/55 ml-1">{{ player.queue.length }}</span>
+                  <span class="text-[11px] font-normal text-white/55 ml-1">{{ upcomingCount }}</span>
                 </div>
                 <div class="flex items-center gap-1.5">
                   <button
@@ -846,13 +842,18 @@ onUnmounted(() => {
                   </button>
                 </div>
               </div>
-              <div class="flex-1 am-scroll space-y-1 pr-1">
+              <div
+                ref="queueScrollRef"
+                class="flex-1 am-scroll am-queue-scroll space-y-1 pr-1"
+                @scroll.passive="onQueueScroll"
+              >
                 <div
                   v-for="row in visibleQueueItems"
                   :key="`ls-q-${row.item.id}-${row.index}`"
+                  :aria-current="row.index === player.currentIndex ? 'true' : undefined"
                   class="flex items-center gap-2.5 p-1.5 rounded-xl transition-colors"
                   :class="row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10'"
-                  @click="player.playQueue(player.queue, row.index)"
+                  @click="player.playQueueItem(row.index)"
                 >
                   <div class="w-8 h-8 rounded-[7px] overflow-hidden shrink-0 bg-white/10">
                     <img v-if="row.item.coverUrl" :src="row.item.coverUrl" loading="lazy" decoding="async" class="w-full h-full object-cover" alt="" />

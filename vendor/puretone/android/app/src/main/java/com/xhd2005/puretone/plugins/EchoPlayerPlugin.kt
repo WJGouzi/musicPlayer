@@ -21,6 +21,9 @@ import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.common.util.concurrent.ListenableFuture
 import com.xhd2005.puretone.MainActivity
+import com.xhd2005.puretone.player.AudioStreamProbe
+import com.xhd2005.puretone.player.ResolvedNativeStream
+import okhttp3.OkHttpClient
 import com.xhd2005.puretone.player.EchoPlaybackService
 import com.xhd2005.puretone.player.NativeCatalogTrack
 import com.xhd2005.puretone.player.NativeKugouSession
@@ -40,6 +43,8 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val introPool = Executors.newFixedThreadPool(4)
+    private val introProbe by lazy { AudioStreamProbe(OkHttpClient()) }
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val spatialRepo by lazy { SpatialEffectRepository(context) }
 
@@ -53,6 +58,7 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
         if (EchoPlaybackService.bridgeListener === this) {
             EchoPlaybackService.bridgeListener = null
         }
+        introPool.shutdownNow()
         ioExecutor.shutdownNow()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
@@ -969,6 +975,23 @@ class EchoPlayerPlugin : Plugin(), PlayerBridgeListener {
                     .put("maxMb", cleanMb),
             )
         }.start()
+    }
+
+    @PluginMethod
+    fun verifyAudioIntro(call: PluginCall) {
+        val stream = ResolvedNativeStream(
+            url = call.getString("url").orEmpty(),
+            headers = parseHeaders(call.getObject("headers")),
+            quality = call.getString("quality") ?: "320",
+            cacheKey = call.getString("cacheKey"),
+            durationMs = 0, isTrial = false,
+        )
+        val appCtx = context.applicationContext
+        introPool.execute {
+            val ready = introProbe.check(appCtx, stream)
+            if (ready == null) call.reject("暂时无法验证音频")
+            else call.resolve(JSObject().put("ready", ready))
+        }
     }
 
     @PluginMethod

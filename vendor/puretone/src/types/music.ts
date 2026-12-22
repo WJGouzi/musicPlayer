@@ -16,7 +16,7 @@ export type FmSource = 'kugou' | 'netease' | 'qq' | 'qishui';
 
 export interface Song {
   /** Recommendation provenance is independent of the selected playback stream. */
-  fm?: { lane: FmLane; source: FmSource; collection?: string };
+  fm?: { lane: FmLane; source: FmSource; artistSearch?: boolean; collection?: string };
   originalTitle?: string;
   genre?: string;
   language?: string;

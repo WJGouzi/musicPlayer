@@ -284,6 +284,13 @@ export interface PlaybackDiagnosticsReport {
   live: PlaybackDiagnosticsLiveInfo;
 }
 
+export interface AudioIntroRequest {
+  url: string;
+  quality: string;
+  headers?: Record<string, string>;
+  cacheKey?: string;
+}
+
 export interface EchoPlayerPluginInterface {
   readSpectrum(): Promise<{ bands?: number[] } | undefined>;
   load(options: {
@@ -402,6 +409,7 @@ export interface EchoPlayerPluginInterface {
   updateMetadata(options: PlayerTrackMetadata): Promise<void>;
   getAudioCacheStats(): Promise<AudioCacheStats>;
   setAudioCacheMaxMb(options: { maxMb: number }): Promise<AudioCacheStats>;
+  verifyAudioIntro(options: AudioIntroRequest): Promise<{ ready: boolean }>;
   isTrackCached(options: { cacheKey: string }): Promise<{ cached: boolean }>;
   removeCachedTrack(options: { cacheKey: string }): Promise<{ removed: boolean }>;
   clearAudioCache(): Promise<{ cleared: boolean }>;
@@ -654,6 +662,10 @@ let lastDesktopTransitionMode: TransitionConfigPayload['mode'] = 'rhythm';
 let lastDesktopTargetLufs = -11;
 
 export const echoPlayer = {
+  async verifyAudioIntro(options: AudioIntroRequest) {
+    if (Capacitor.getPlatform() !== 'android') return undefined;
+    return (await EchoPlayerNative.verifyAudioIntro(options)).ready === true;
+  },
   async readSpectrum(): Promise<number[] | undefined> {
     if (Capacitor.getPlatform() !== 'android') return;
     const result = await EchoPlayerNative.readSpectrum().catch(() => undefined);

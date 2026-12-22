@@ -110,12 +110,13 @@ describe('Verified ranking pages', () => {
       if (url.endsWith('/empty')) return { ...ok, body: '' };
       if (url.endsWith('/expired')) return { ...ok, status: 403 };
       if (url.endsWith('/html')) return { ...ok, body: btoa('<html>') };
+      if (url.endsWith('/denied')) return { ...ok, body: btoa('Access denied') };
       return ok;
     });
     const apply = vi.fn();
-    await createRankRefiner()([{...song('short'), duration: 30}, ...['failed','empty','trial','expired','html','valid'].map(song)], apply);
+    await createRankRefiner()([{...song('short'), duration: 30}, ...['failed','empty','trial','expired','html','denied','valid'].map(song)], apply);
     for (const [list] of apply.mock.calls) expect(list).toEqual([song('valid')]);
-    expect(mocks.http).toHaveBeenCalledTimes(4);
+    expect(mocks.http).toHaveBeenCalledTimes(5);
     expect(mocks.clear).toHaveBeenCalledWith(song('expired'));
   });
 

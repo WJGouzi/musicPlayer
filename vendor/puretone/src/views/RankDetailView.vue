@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useSongList } from '@/composables/useSongList';
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
+import TingYuLoadMore from '@/components/TingYuLoadMore.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
@@ -208,19 +209,18 @@ onMounted(loadRank);
         />
       </div>
 
-      <div v-if="verifying && songs.length" class="h-12 flex items-center justify-center" aria-label="正在检查后续歌曲">
-        <span class="h-1.5 w-12 rounded-full bg-[var(--bg-subtle)] animate-pulse" />
-      </div>
-      <div v-else-if="hasMore && !loading" class="px-5 pt-4">
-        <button
-          type="button"
-          :disabled="loadingMore"
-          class="w-full h-10 rounded-[14px] bg-[var(--bg-subtle)] text-[13.5px] font-semibold text-[var(--text-secondary)] border-0 am-tap"
-          @click="loadMore"
-        >
-          {{ loadingMore ? '加载中…' : t('common.loadMore') }}
-        </button>
-      </div>
+      <TingYuLoadMore
+        v-if="verifying && songs.length"
+        :loading="true"
+        label="正在检查后续好歌…"
+      />
+      <TingYuLoadMore
+        v-else-if="hasMore && !loading"
+        :loading="loadingMore"
+        :has-more="hasMore"
+        :action-label="t('common.loadMore')"
+        @load="loadMore"
+      />
     </div>
   </div>
 </template>

@@ -540,7 +540,7 @@ object TrackAcousticProbe {
     /**
      * Zero-network MediaDataSource reading solely from Media3 [SimpleCache].
      */
-    private class CacheMediaDataSource(
+    internal class CacheMediaDataSource(
         private val cache: SimpleCache,
         private val url: String,
         private val cacheKey: String,

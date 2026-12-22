@@ -226,14 +226,17 @@ const sortedSongs = computed(() => {
 });
 
 // 本机收藏离线也要可见，等用户点击播放时再解析音源。
+const playlistSource = computed(() => isFavorite.value ? 'favorites' : 'playlist:' + id.value);
 const refinePlayability = createPlayabilityRefiner();
 const refinedSongs = ref<Song[]>([]);
 watch(
   () => isLocalFavoritesOnly.value ? null : sortedSongs.value,
   (list) => {
     if (!list) return;
+    const source = playlistSource.value;
     refinePlayability(list, (next) => {
       refinedSongs.value = next;
+      player.pruneUnavailablePlaylist(source);
     });
   },
   { immediate: true },
@@ -519,7 +522,7 @@ function playSongFromList(song: Song) {
 }
 
 function playFromPlaylist(index: number) {
-  void player.playQueue(filteredSongs.value, index, undefined, { source: isFavorite.value ? 'favorites' : 'playlist:' + id.value });
+  void player.playQueue(filteredSongs.value, index, undefined, { source: playlistSource.value });
 }
 
 function locateCurrentSong() {

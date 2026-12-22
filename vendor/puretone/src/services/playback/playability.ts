@@ -1,6 +1,7 @@
 import type { AudioQuality, Song } from '@/types/music';
 import { echoSystem } from '@/native/echoSystem';
-import { PREPARE_CONCURRENCY, prepareStream, runPool } from './streamPreparation';
+import { MAX_PREPARATIONS, preparationPool, prepareStream, runPool } from './streamPreparation';
+import { probeIntro, probeStream } from './streamProbe';
 import { getTrackKey } from './trackUtils';
 import {
   clearKugouStreams,
@@ -188,6 +189,10 @@ export async function probeSong(song: Song, quality?: AudioQuality): Promise<boo
     });
     // 试听片段不算完整可播，视为不可播放，避免把「只有 30 秒」的歌展示在列表里
     ok = Boolean(stream?.url) && stream.sourceTag !== '试听片段';
+    if (ok && !await probeStream(stream)) {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) deferSource(song);
+      return false;
+    }
   } catch (err) {
     noteProbeFailure(song, err);
     // A slow request or a network outage is not evidence of 24-hour unavailability.
@@ -206,8 +211,7 @@ export async function visitPlayableSongs(
 ): Promise<void> {
   if (!songs.length) return;
   const options = await resolveProbeOptions();
-  let yielded = false;
-  const candidates = [...songs];
+  const pool = preparationPool();
   const prepare = async (song: Song) => {
     if (!active() || isShortSong(song) || sourceDeferred(song)) return;
     if (!isAlwaysPlayable(song)) {
@@ -218,32 +222,19 @@ export async function visitPlayableSongs(
         return null;
       });
       if (!active() || !stream) return;
-      if (!stream.url || stream.sourceTag === '试听片段') {
-        deferSource(song);
+      const readable = await probeIntro(stream).catch(() => undefined);
+      if (!active()) return;
+      if (!readable) {
+        if (readable === false && (typeof navigator === 'undefined' || navigator.onLine !== false)) deferSource(song);
         return;
       }
       setPlayability(song, true);
     }
-    if (active()) {
-      yielded = true;
-      onPlayable(song);
-    }
+    if (active()) onPlayable(song);
   };
-  // If every initial provider stalls, give two later candidates a chance before
-  // waiting out the resolver timeout. The workers consume one shared queue.
-  const worker = async () => {
-    while (active() && candidates.length) await prepare(candidates.shift()!);
-  };
-  let extra: Promise<void[]> | undefined;
-  const timer = setTimeout(() => {
-    if (!yielded && active() && candidates.length) extra = Promise.all([worker(), worker()]);
-  }, 900);
-  try {
-    await Promise.all(Array.from({ length: Math.min(PREPARE_CONCURRENCY, songs.length) }, worker));
-    if (extra) await extra;
-  } finally {
-    clearTimeout(timer);
-  }
+  await runPool(songs, MAX_PREPARATIONS, song => active()
+    ? pool.run(() => prepare(song))
+    : Promise.resolve());
 }
 
 /**

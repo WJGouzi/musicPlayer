@@ -47,7 +47,6 @@ import { renderCoverImageToDataUrl } from '@/services/share/lyricPosterRenderer'
 import {
   computeCoverCarouselLayout,
   computeInscribedSquareRect,
-  computeQueueWindow,
   computeSharedArtworkTransform,
   getRingSlotAssignment,
   rotateRingCenter,
@@ -64,7 +63,9 @@ import {
   type OrientationTransitionPhase,
 } from '@/utils/orientationTransition';
 import { preloadAndDecodeImage, useDecodedCover } from '@/composables/useDecodedCover';
+import { useQueueViewport } from '@/composables/useQueueViewport';
 import { useResponsiveViewport } from '@/composables/useResponsiveViewport';
+import TingYuLoadMore from '@/components/TingYuLoadMore.vue';
 import { QUEUE_TARGET, usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
@@ -388,55 +389,18 @@ watch(
   { immediate: true },
 );
 
-// A compact window around the current song, with the full playlist still accessible.
-const queueBeforeCount = ref(0);
-const queueAfterCount = ref(0);
 const queueVisible = computed(() => ui.nowPlayingOpen &&
   (isTabletLandscapeSplit.value ? tabletRightTab.value : ui.nowPlayingMode) === 'queue');
 watch(queueVisible, open => {
-  if (open) void player.fillShortQueue();
+  if (open && player.queueSource !== 'fm' && player.playMode !== 'fm') void player.fillShortQueue();
 });
 
-const queueWindow = computed(() => {
-  const total = player.queue.length;
-  const index = player.currentIndex;
-  const before = Math.min(index, Math.max(2, QUEUE_TARGET - (total - index - 1)));
-  return computeQueueWindow(total, index, before + queueBeforeCount.value, QUEUE_TARGET - before + queueAfterCount.value);
-});
-
-async function revealAddedSongs() {
-  await nextTick();
-  const rows = queueScrollRef.value?.querySelectorAll('.np-queue-row');
-  rows?.[player.currentIndex + 1 - queueWindow.value.start]?.scrollIntoView({ block: 'center' });
-}
-
-const visibleQueueItems = computed(() => {
-  const { start, end } = queueWindow.value;
-  return player.queue.slice(start, end).map((item, offset) => ({
-    item,
-    index: start + offset,
-  }));
-});
-
-function expandQueuePrev() {
-  echoSystem.haptic('selection');
-  queueBeforeCount.value += 50;
-}
-
-function expandQueueNext() {
-  echoSystem.haptic('selection');
-  queueAfterCount.value += 50;
-}
-
-watch([() => player.currentIndex, queueVisible], () => {
-  queueBeforeCount.value = queueAfterCount.value = 0;
-});
-
-// ---- Direct-DOM Zero-Flicker Drag Reordering for Up Next Queue (Instant ≡ Grip Handle + Touch Long-Press) ----
-const queueScrollRef = ref<HTMLElement | null>(null);
 const draggingQueueIndex = ref(-1);
 const queueCommitting = ref(false);
+const { queueScrollRef, queueWindow, upcomingCount, visibleQueueItems, onQueueScroll, expandQueueNext, revealAddedSongs } =
+  useQueueViewport(queueVisible, QUEUE_TARGET, () => draggingQueueIndex.value >= 0 || queueCommitting.value);
 
+// ---- Direct-DOM Zero-Flicker Drag Reordering for Up Next Queue (Instant ≡ Grip Handle + Touch Long-Press) ----
 const queueRowEls = new Map<number, HTMLElement>();
 let dragOverQueueIdx = -1;
 let dragRowTranslateY = 0;
@@ -606,18 +570,21 @@ function beginActiveQueueDrag(rowIndex: number) {
 
 function commitAndFinishQueueDrag() {
   const fromIdx = draggingQueueIndex.value;
+  // A tap ends before the long-press timer fires. Let its click align the new current row.
+  if (fromIdx < 0) {
+    cancelQueueDrag();
+    return;
+  }
   const toIdx = dragOverQueueIdx;
   if (queueCommitRaf1) cancelAnimationFrame(queueCommitRaf1);
   if (queueCommitRaf2) cancelAnimationFrame(queueCommitRaf2);
 
   // Suppress CSS transitions across the atomic DOM reorder commit so rows never snap-flash
   queueCommitting.value = true;
-  if (fromIdx >= 0) {
-    queueSuppressClickUntil = performance.now() + 280;
-    if (toIdx >= 0 && toIdx !== fromIdx) {
-      player.reorderQueueItem(fromIdx, toIdx);
-      echoSystem.haptic('light');
-    }
+  queueSuppressClickUntil = performance.now() + 280;
+  if (toIdx >= 0 && toIdx !== fromIdx) {
+    player.reorderQueueItem(fromIdx, toIdx);
+    echoSystem.haptic('light');
   }
   cancelQueueDrag();
   queueCommitRaf1 = requestAnimationFrame(() => {
@@ -2246,17 +2213,20 @@ onUnmounted(() => {
           >
             <div class="flex items-center justify-between gap-2 mb-3 shrink-0">
               <div class="min-w-0">
-                <h2 class="text-[17px] font-bold text-white">{{ t('np.upNext') }}</h2>
+                <h2 class="text-[17px] font-bold text-white truncate">
+                  {{ t('np.upNext') }}
+                </h2>
                 <p class="text-[12px] text-white/55 truncate">
-                  {{ player.fmFilling && player.queueSource === 'fm' && player.queue.length - player.currentIndex < 21
-                    ? player.queue.length + ' 首 · 正在补歌'
-                    : t('np.queueMeta', { count: player.queue.length, mode: playModeLabel }) }}
+                  {{ player.fmFilling && player.queueSource === 'fm' && upcomingCount < QUEUE_TARGET
+                    ? upcomingCount + ' 首 · 正在补歌'
+                    : t('np.queueMeta', { count: upcomingCount, mode: playModeLabel }) }}
                 </p>
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  class="np-glass-chip px-3 py-1.5 rounded-full text-white text-[12px] font-medium flex items-center gap-1.5 am-tap"
+                  class="np-glass-chip rounded-full text-white text-[12px] font-medium flex items-center justify-center gap-1.5 px-3 py-1.5 am-tap"
+                  :aria-label="playModeLabel"
                   @click="player.cyclePlayMode()"
                 >
                   <Icon :icon="playModeIcon" class="w-4 h-4" />
@@ -2279,22 +2249,15 @@ onUnmounted(() => {
 
             <div
               ref="queueScrollRef"
-              class="flex-1 am-scroll -mx-2 px-2 space-y-1"
+              class="flex-1 am-scroll am-queue-scroll -mx-2 px-2 space-y-1"
+              @scroll.passive="onQueueScroll"
               :class="{ 'is-queue-committing': queueCommitting }"
             >
-              <button
-                v-if="queueWindow.hasPrev"
-                type="button"
-                class="w-full py-2 mb-1 rounded-xl bg-white/10 text-white/80 text-[12px] font-semibold border-0 am-tap"
-                @click="expandQueuePrev"
-              >
-                ↑ {{ t('common.loadMore') }} ({{ queueWindow.prevCount }})
-              </button>
-
               <div
                 v-for="row in visibleQueueItems"
                 :key="row.item.id || `${row.item.hash}-${row.index}`"
                 :ref="(el) => setQueueRowEl(row.index, el)"
+                :aria-current="row.index === player.currentIndex ? 'true' : undefined"
                 class="np-queue-row flex items-center p-2 rounded-xl select-none"
                 :class="[
                   row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10',
@@ -2353,14 +2316,19 @@ onUnmounted(() => {
                 </button>
               </div>
 
-              <button
+              <TingYuLoadMore
                 v-if="queueWindow.hasNext"
-                type="button"
-                class="w-full py-2 mt-1 rounded-xl bg-white/10 text-white/80 text-[12px] font-semibold border-0 am-tap"
-                @click="expandQueueNext"
-              >
-                ↓ {{ t('common.loadMore') }} ({{ queueWindow.nextCount }})
-              </button>
+                dark
+                :has-more="true"
+                :action-label="`${t('common.loadMore')} (${queueWindow.nextCount})`"
+                @load="echoSystem.haptic('selection'); expandQueueNext()"
+              />
+              <TingYuLoadMore
+                v-else-if="player.fmFilling && player.queueSource === 'fm'"
+                dark
+                :loading="true"
+                label="小声波正在挑下一首…"
+              />
             </div>
           </div>
         </div>
@@ -2776,7 +2744,7 @@ onUnmounted(() => {
                     :class="tabletRightTab === 'queue' ? 'bg-white text-[#101420] shadow-xs' : 'bg-transparent text-white/75'"
                     @click="echoSystem.haptic('selection'); tabletRightTab = 'queue'"
                   >
-                    {{ t('np.upNext') }} ({{ player.queue.length }})
+                    {{ t('np.upNext') }} ({{ upcomingCount }})
                   </button>
                 </div>
 
@@ -2853,19 +2821,16 @@ onUnmounted(() => {
                   @line-tap="returnToCover"
                 />
 
-                <div v-else ref="queueScrollRef" class="h-full am-scroll px-4 pb-4 space-y-1">
-                  <button
-                    v-if="queueWindow.hasPrev"
-                    type="button"
-                    class="w-full py-2 mb-1 rounded-xl bg-white/10 text-white/80 text-[12px] font-semibold border-0 am-tap"
-                    @click="expandQueuePrev"
-                  >
-                    ↑ {{ t('common.loadMore') }} ({{ queueWindow.prevCount }})
-                  </button>
-
+                <div
+                  v-else
+                  ref="queueScrollRef"
+                  class="h-full am-scroll am-queue-scroll px-4 pb-4 space-y-1"
+                  @scroll.passive="onQueueScroll"
+                >
                   <div
                     v-for="row in visibleQueueItems"
                     :key="`tab-q-${row.item.id || row.item.hash}-${row.index}`"
+                    :aria-current="row.index === player.currentIndex ? 'true' : undefined"
                     class="np-queue-row flex items-center p-2 rounded-xl select-none cursor-pointer"
                     :class="row.index === player.currentIndex ? 'bg-white/18' : 'active:bg-white/10'"
                     @click="handleQueueRowClick(row.index)"
@@ -2908,14 +2873,19 @@ onUnmounted(() => {
                     </button>
                   </div>
 
-                  <button
+                  <TingYuLoadMore
                     v-if="queueWindow.hasNext"
-                    type="button"
-                    class="w-full py-2 mt-1 rounded-xl bg-white/10 text-white/80 text-[12px] font-semibold border-0 am-tap"
-                    @click="expandQueueNext"
-                  >
-                    ↓ {{ t('common.loadMore') }} ({{ queueWindow.nextCount }})
-                  </button>
+                    dark
+                    :has-more="true"
+                    :action-label="`${t('common.loadMore')} (${queueWindow.nextCount})`"
+                    @load="echoSystem.haptic('selection'); expandQueueNext()"
+                  />
+                  <TingYuLoadMore
+                    v-else-if="player.fmFilling && player.queueSource === 'fm'"
+                    dark
+                    :loading="true"
+                    label="小声波正在挑下一首…"
+                  />
                 </div>
               </div>
             </div>

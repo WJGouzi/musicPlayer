@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import TingYuLoadMore from '@/components/TingYuLoadMore.vue';
 import { useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
@@ -514,16 +515,13 @@ onUnmounted(() => {
           </div>
 
           <!-- Load More Footer -->
-          <div v-if="hasMore" class="px-5 py-4 text-center">
-            <button
-              type="button"
-              class="h-9.5 px-6 rounded-full bg-[var(--bg-card)] border border-[var(--hairline)] text-[13px] font-semibold text-[var(--text-primary)] am-tap"
-              :disabled="loadingMore"
-              @click="loadCloudSongs(false)"
-            >
-              {{ loadingMore ? '正在加载更多…' : `加载更多（已载入 ${songs.length} / ${totalCount}）` }}
-            </button>
-          </div>
+          <TingYuLoadMore
+            v-if="hasMore"
+            :loading="loadingMore"
+            :has-more="hasMore"
+            :action-label="`加载更多（已载入 ${songs.length} / ${totalCount}）`"
+            @load="loadCloudSongs(false)"
+          />
         </div>
       </template>
     </div>

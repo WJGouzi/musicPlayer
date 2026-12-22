@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useSongList } from '@/composables/useSongList';
 import { computed, onMounted, ref, watch } from 'vue';
+import TingYuLoadMore from '@/components/TingYuLoadMore.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconChevronLeft from '@iconify/icons-tabler/chevron-left';
@@ -428,16 +429,13 @@ watch(artistId, () => void bootstrap());
             :index="idx"
             @play="playSong(song)"
           />
-          <div v-if="songsHasMore && !filterQuery" class="px-5 pt-4">
-            <button
-              type="button"
-              class="w-full h-10 rounded-2xl bg-[var(--bg-subtle)] text-[13px] font-semibold am-accent-text border-0 am-tap"
-              :disabled="loadingSongs"
-              @click="loadSongs(false)"
-            >
-              {{ loadingSongs ? t('common.loading') : t('common.loadMore') }}
-            </button>
-          </div>
+          <TingYuLoadMore
+            v-if="songsHasMore && !filterQuery"
+            :loading="loadingSongs"
+            :has-more="songsHasMore"
+            :action-label="t('common.loadMore')"
+            @load="loadSongs(false)"
+          />
         </div>
       </section>
 
@@ -468,15 +466,13 @@ watch(artistId, () => void bootstrap());
             </div>
           </div>
 
-          <button
+          <TingYuLoadMore
             v-if="albumsHasMore"
-            type="button"
-            class="w-full h-10 rounded-2xl bg-[var(--bg-subtle)] text-[13px] font-semibold am-accent-text border-0 am-tap"
-            :disabled="loadingAlbums"
-            @click="loadAlbums(false)"
-          >
-            {{ loadingAlbums ? t('common.loading') : t('common.loadMore') }}
-          </button>
+            :loading="loadingAlbums"
+            :has-more="albumsHasMore"
+            :action-label="t('common.loadMore')"
+            @load="loadAlbums(false)"
+          />
         </div>
       </section>
       </Transition>

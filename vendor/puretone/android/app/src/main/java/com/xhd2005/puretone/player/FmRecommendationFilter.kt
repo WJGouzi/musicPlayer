@@ -107,6 +107,21 @@ object FmRecommendationFilter {
         }
     }
 
+    // Keep the title window separate from the many recording aliases. The
+    // ordered format is also readable by previously installed app versions.
+    fun updatedHistory(previous: List<String>, picks: List<NativeCatalogTrack>): List<String> {
+        val recordings = LinkedHashSet<String>()
+        val works = LinkedHashSet<String>()
+        for (key in previous) {
+            if (key.startsWith("work:")) works.add(key) else recordings.add(key)
+        }
+        for (track in picks) {
+            recordings.addAll(keys(track))
+            workKeys(track).forEach { works.add("work:$it") }
+        }
+        return recordings.toList().takeLast(3000) + works.toList().takeLast(3000)
+    }
+
     fun poolOrder(catalog: List<NativeCatalogTrack>): List<Int> {
         val lanes = listOf("taste", "style", "explore")
         val target = listOf(9, 6, 5)
@@ -116,30 +131,55 @@ object FmRecommendationFilter {
         }
     }
 
-    // When the web layer sleeps, spread repeats within the filtered native page too.
-    fun spread(tracks: List<NativeCatalogTrack>, preceding: List<NativeCatalogTrack>): List<NativeCatalogTrack> {
-        val remaining = tracks.toMutableList()
-        val recent = preceding.takeLast(19).toMutableList()
-        val ordered = mutableListOf<NativeCatalogTrack>()
-        val split = Regex("""[/、&，,;；]""")
-        val artists = (remaining + recent).associateWith { t ->
-            t.artist.split(split).map(::normalize).filterNot { it.isBlank() || it == "未知歌手" }.toSet()
-        }
-        while (remaining.isNotEmpty()) {
-            val next = remaining.minByOrNull { t ->
-                val repeats = recent.mapIndexedNotNull { i, h ->
-                    if (artists.getValue(h).any { it in artists.getValue(t) }) recent.size - i else null
-                }
-                val album = normalize(t.album)
-                (if (1 in repeats) 1500 else if (repeats.any { it < 5 }) 550 else 0) +
-                    (if (repeats.size >= 2) 300 else 0) +
-                    (if (album.isNotBlank() && recent.takeLast(14).any { normalize(it.album) == album }) 240 else 0)
-            } ?: break
-            ordered.add(next)
-            remaining.remove(next)
-            recent.add(next)
-            if (recent.size > 19) recent.removeAt(0)
-        }
-        return ordered
+    // Match the host's fmVersions annotations. Bare title words such as
+    // "Long Live" or "Cover Me" are not version metadata.
+    private val annotation = Regex("""(?:^|[\s/·|丨—–_-])(?:live|现场|演唱会|巡演|音乐节|concert|伴奏|instrumental|karaoke|ktv|消音|翻唱|cover|翻自|二创|改编|remix|dj|mashup|电音|慢摇|变速|加速|降速|降调|升调|sped\s*up|slowed|nightcore|8d|片段|试听|demo|acapella|清唱|纯享|剧情版|戏腔|钢琴版|吉他版|弦乐版|音乐盒|八音盒|古筝|萨克斯|小提琴|翻弹|翻奏|弹唱|重新编曲|全新编曲|重制|重录|语录|念白|有声|广播|电台|播客|朗读|解说|串烧|合集|medley|mixtape|未发行|花絮|acoustic|remaster(?:ed)?)(?=$|[\s/·|丨—–_-]|版|ver\.?|[\u3400-\u9fff])""", RegexOption.IGNORE_CASE)
+    private val taggedSuffix = Regex("""(?:原版伴奏|纯伴奏|伴奏版?|现场版|翻唱版|混音版|加速版|降速版|慢速版|女声版|男声版|女版|男版|dj版|remix版|纯享版|剧情版|抖音版|片段版?|钢琴版|吉他版|弦乐版|清唱版|重制版|重录版|演奏版|纯音乐版?)$""", RegexOption.IGNORE_CASE)
+    private val introTag = Regex("""^(?:翻唱|翻自|cover|改编自|二创|dj)\s*[:：·《-]""", RegexOption.IGNORE_CASE)
+    private val yearTag = Regex("""(\d)(live|remix)""", RegexOption.IGNORE_CASE)
+    private val notes = Regex("""[(【\[]([^)}】\]]+)[)】\]]""")
+    private val divider = Regex("""\s+-\s*|[丨|·—–_]""")
+
+    fun nonStandard(title: String): Boolean {
+        val text = java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKC)
+            .replace(Regex("<[^>]+>"), "").trim()
+        fun tagged(part: String) = annotation.containsMatchIn(part.replace(yearTag, "$1 $2"))
+        return taggedSuffix.containsMatchIn(text) || introTag.containsMatchIn(text) ||
+            notes.findAll(text).any { tagged(it.groupValues[1]) } || text.split(divider).drop(1).any(::tagged)
     }
+
+    private fun credits(track: NativeCatalogTrack): Set<String> =
+        (artistNames(track.artist) + track.artists.map { it.name }).map {
+            java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFKC)
+                .lowercase(Locale.ROOT).replace(punctuation, "")
+        }.filterNot { it in setOf("", "未知歌手", "群星", "variousartists", "unknown") }.toSet()
+
+    // A native page contains alternative successors. Only one passes to
+    // acceptCatalogTrack, so every candidate uses the same real queue tail.
+    fun windowTier(track: NativeCatalogTrack, preceding: List<NativeCatalogTrack>): Int {
+        val artists = credits(track)
+        val counts = mutableMapOf<String, Int>()
+        val album = normalize(track.album)
+        var albums = 0
+        var level = 0
+        for ((index, prior) in preceding.takeLast(19).asReversed().withIndex()) {
+            if (index < 9 && album.isNotBlank() && album != "未知专辑" && normalize(prior.album) == album) {
+                albums++
+                if (albums >= 2) level = maxOf(level, 1)
+            }
+            for (name in credits(prior).intersect(artists)) {
+                val n = (counts[name] ?: 0) + 1
+                counts[name] = n
+                if (index == 0) return 4
+                if (index < 4) level = 3
+                if (index < 9 && n >= 2) level = maxOf(level, 2)
+                if (n >= 3) level = maxOf(level, 1)
+            }
+        }
+        return level
+    }
+
+    fun spread(tracks: List<NativeCatalogTrack>, preceding: List<NativeCatalogTrack>): List<NativeCatalogTrack> =
+        tracks.filterNot { nonStandard(it.title) }
+            .map { it to windowTier(it, preceding) }.sortedBy { it.second }.map { it.first }
 }

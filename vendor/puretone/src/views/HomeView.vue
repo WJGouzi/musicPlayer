@@ -2,7 +2,8 @@
 import { useShortVideoRefresh } from '@/composables/useShortVideoRefresh';
 import { ELECTRONIC_RANK_ID, hotRankPage, warmElectronicRank } from '@/services/playback/hotRank';
 import { useSongList } from '@/composables/useSongList';
-import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, onUnmounted, ref, watch } from 'vue';
+import { seededShuffle } from '@/utils/shuffle';
 import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import iconChevronRight from '@iconify/icons-tabler/chevron-right';
@@ -21,7 +22,7 @@ import { useHomeSongRows } from '@/composables/useHomeSongRows';
 import iconFlame from '@iconify/icons-tabler/flame';
 import iconWaveSine from '@iconify/icons-tabler/wave-sine';
 import iconLoader from '@iconify/icons-tabler/loader-2';
-import type { PlaylistSummary, Song } from '@/types/music';
+import type { Song } from '@/types/music';
 import { kugouApi, type RankChartSummary } from '@/services/kugou/kugouEngine';
 import { newReleases } from '@/services/kugou/discoveryLists';
 import { loadShortVideoHot, shortVideoHotSnapshot } from '@/services/kugou/shortVideoHot';
@@ -49,7 +50,6 @@ import { useI18n } from '@/i18n';
 import { echoSystem } from '@/native/echoSystem';
 import { pluginVisualSurfaceStyle, resolvePluginVisual } from '@/services/plugins/pluginUiMeta';
 import type { MelunePanelBadge } from '@/services/plugins/types';
-import PlaylistCover from '@/components/PlaylistCover.vue';
 import PullToRefresh from '@/components/PullToRefresh.vue';
 
 const router = useRouter();
@@ -65,8 +65,9 @@ const dailySongs = useSongList('daily');
 const refineDaily = createPlayabilityRefiner();
 const cards = useHomeCards();
 const musicLists = useMusicLists();
+const shuffleSeed = ref(0);
 const rankCharts = computed(() => cards.remaining);
-const otherCharts = computed(() => rankCharts.value.slice(0, 3));
+const otherCharts = computed(() => seededShuffle(rankCharts.value, shuffleSeed.value).slice(0, 3));
 const homeScroll = ref<InstanceType<typeof PullToRefresh>>();
 let savedTop = 0;
 let atBottom = false;
@@ -82,8 +83,8 @@ onActivated(() => {
   if (el) el.scrollTop = atBottom ? el.scrollHeight : savedTop;
 });
 const newSongs = useSongList('recommendations');
+const displayNewSongs = computed(() => seededShuffle(newSongs.value, shuffleSeed.value));
 const releases = useHomeSongRows(iconMusic);
-const playlists = computed(() => playlistsStore.playlists);
 const loadingDiscovery = ref(false);
 const discoveryFailed = ref(false);
 
@@ -236,23 +237,6 @@ async function toggleRank(id: number) {
   }
 }
 
-function openPlaylist(pl: PlaylistSummary) {
-  void router.push({
-    path: `/playlist/${encodeURIComponent(pl.globalCollectionId || pl.id)}`,
-    query: {
-      name: pl.name,
-      cover: pl.coverUrl,
-      count: String(pl.trackCount),
-      listId: pl.listId || '',
-      favorite: pl.isFavorite ? '1' : '0',
-      owner: pl.isOwner === false ? '0' : '1',
-      intro: pl.description || '',
-      createUserId: pl.createUserId || '',
-      createListId: pl.createListId || '',
-    },
-  });
-}
-
 function openRank(chart: RankChartSummary) {
   echoSystem.haptic('light');
   void router.push(rankLocation(chart));
@@ -333,7 +317,21 @@ async function loadAccountData() {
   }
 }
 
+let wasHidden = false;
+function handleVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    wasHidden = true;
+    return;
+  }
+  if (document.visibilityState === 'visible' && wasHidden) {
+    wasHidden = false;
+    shuffleSeed.value += 1;
+    void refreshHome();
+  }
+}
+
 async function refreshHome() {
+  shuffleSeed.value += 1;
   musicLists.shuffle();
   warmElectronic();
   await Promise.allSettled([loadHomeData(true), loadShortVideoHot({ force: true }), radio.load(true)]);
@@ -344,6 +342,10 @@ onMounted(() => {
   warmElectronic();
   void loadHomeData();
   void radio.load();
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+});
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
 });
 useShortVideoRefresh(loadShortVideoHot);
 
@@ -487,10 +489,10 @@ watch(
         </div>
       </section>
 
-      <HomeFavorites @open="openFavorites" />
-      <HomeMusicLists />
+      <HomeFavorites :shuffle-seed="shuffleSeed" @open="openFavorites" />
+      <HomeMusicLists :shuffle-seed="shuffleSeed" />
 
-      <HomeStations />
+      <HomeStations :shuffle-seed="shuffleSeed" />
 
       <!-- 1.5 Pinned Extension Quick-Launch Capsules -->
       <section v-if="plugins.pinnedPanelPlugins.length" class="mt-4" data-home-pinned-plugins>
@@ -537,9 +539,9 @@ watch(
       </section>
 
       <HomeMediaShelf
-        v-if="newSongs.length || loadingDiscovery" data-home-new-songs
-        kind="new-songs" :title="t('desktop.home.newSongs')" :items="newSongs" :describe="releases.describe"
-        @play="releases.play(newSongs, $event, 'new-songs')" @open="router.push('/new-songs')"
+        v-if="displayNewSongs.length || loadingDiscovery" data-home-new-songs
+        kind="new-songs" :title="t('desktop.home.newSongs')" :items="displayNewSongs" :describe="releases.describe"
+        @play="releases.play(displayNewSongs, $event, 'new-songs')" @open="router.push('/new-songs')"
       >
         <template #empty>
           <div class="px-5 md:px-7 grid gap-2.5 animate-pulse" :aria-label="t('common.loading')">
@@ -549,42 +551,10 @@ watch(
       </HomeMediaShelf>
 
       <HomeRankings
-        v-if="otherCharts.length || loadingDiscovery" data-home-rankings :charts="otherCharts"
+        v-if="otherCharts.length || loadingDiscovery" data-home-rankings :charts="otherCharts" :shuffle-seed="shuffleSeed"
         @open="router.push('/rankings')" @detail="openRank"
       />
 
-      <!-- 5. Your Playlists -->
-      <section v-if="playlists.length" class="mt-7">
-        <div class="px-5 flex items-center justify-between mb-3">
-          <button
-            type="button"
-            class="flex items-center gap-1 bg-transparent border-0 p-0 text-[21px] font-bold tracking-tight text-[var(--text-primary)] am-tap"
-            @click="router.push('/library')"
-          >
-            <span>{{ t('home.yourPlaylists') }}</span>
-            <Icon :icon="iconChevronRight" class="w-5 h-5 text-[var(--text-tertiary)]" />
-          </button>
-        </div>
-
-        <div class="am-hscroll flex gap-3.5 px-5">
-          <div
-            v-for="pl in playlists.slice(0, 12)"
-            :key="pl.id"
-            class="w-[144px] shrink-0 cursor-pointer am-tap"
-            @click="openPlaylist(pl)"
-          >
-            <div class="w-[144px] h-[144px] rounded-[14px] overflow-hidden shadow-sm">
-              <PlaylistCover
-                :playlist-key="getPlaylistCacheKey(pl)"
-                :cover-url="pl.coverUrl"
-                :alt="pl.name"
-              />
-            </div>
-            <div class="text-[14px] font-medium text-[var(--text-primary)] truncate mt-2">{{ pl.name }}</div>
-            <div class="text-[12px] text-[var(--text-secondary)]">{{ t('common.songsCount', { count: pl.trackCount }) }}</div>
-          </div>
-        </div>
-      </section>
     </PullToRefresh>
   </div>
 </template>

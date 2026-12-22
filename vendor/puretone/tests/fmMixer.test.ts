@@ -159,3 +159,47 @@ describe('FM selection', () => {
     expect(fmNativeStream(s,'320')).toEqual({});
   });
 });
+
+describe('default station admission', () => {
+  it('checks every artist in each window, including boundary positions and full-width duet credits', async () => {
+    const { fmWindowTier } = await import('@/services/playback/fmMixer');
+    const candidate = { ...track('featured'), artist: '甲／乙' };
+    const context = Array.from({ length: 20 }, (_, i) => track('old' + i));
+    for (const [i, expected] of [[0, 0], [1, 0], [6, 0], [12, 1], [15, 2], [17, 3], [19, 4]]) {
+      context[i].artist = '歌手' + i + ' feat. 乙';
+      expect(fmWindowTier(candidate, context)).toBe(expected);
+    }
+    expect(mixFmSongs([candidate], context, 1, { maxTier: 0 })).toEqual([]);
+    const fresh = track('fresh');
+    expect(mixFmSongs([candidate, fresh], context, 1)[0]).toBe(fresh);
+    const album = [0, 1].map(i => ({ ...track('album' + i), album: candidate.album }));
+    expect(fmWindowTier(candidate, album)).toBe(1);
+    expect(fmWindowTier(candidate, album.concat(Array.from({ length: 8 }, (_, i) => track('other' + i))))).toBe(0);
+  });
+
+  it('shares one two-song expansion budget across internal and external searches', async () => {
+    const ids = ['melune-netease-cloud', 'melune-qq-music'];
+    vi.spyOn(pluginRuntime,'listSearchProviders').mockReturnValue(ids.map(id => ({id, pluginId:id, label:id})));
+    const make = (id: string) => ({ ...track(id), artist: '甲' });
+    vi.spyOn(pluginRuntime, 'discoverFm').mockImplementation(async id => ({
+      songs: id === ids[0] ? [{ ...make('ncm_internal'), fm: { ...track('s').fm!, artistSearch: true } }] : [],
+    }));
+    vi.spyOn(pluginRuntime, 'searchViaProvider').mockImplementation(async id => ({
+      songs: [1,2,3].map(n => make((id === ids[0] ? 'ncm_' : 'qqm_') + n)), total: 3,
+    }));
+    const out: Song[] = [];
+    await Promise.all(externalFmRequests(0, [make('seed')], new Map(), songs => { out.push(...songs); }));
+    expect(out).toHaveLength(2);
+    expect(out.every(song => song.fm?.artistSearch)).toBe(true);
+  });
+
+  it('recognizes version tags while retaining the same words in original titles', async () => {
+    const { isNonStandardFmVersion } = await import('@/services/playback/fmVersions');
+    for (const title of ['Long Live','Live Forever','Cover Me','Hey DJ','Demo','Recovery','夜的钢琴曲']) {
+      expect(isNonStandardFmVersion(title), title).toBe(false);
+    }
+    for (const title of ['曲名 (Live)','曲名（伴奏）','曲名 (2024Live)','曲名(DJ小明版)','曲名 - Remix','歌名 (Acoustic)']) {
+      expect(isNonStandardFmVersion(title), title).toBe(true);
+    }
+  });
+});

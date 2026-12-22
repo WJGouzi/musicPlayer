@@ -78,3 +78,45 @@ export function filterFmVersions(songs: Song[], blocked: Song[]): Song[] {
     return true;
   });
 }
+
+// Track recommendations separately from play counts. Even a skipped entry
+// should not come back in a new FM session under another provider or singer.
+export class FmRecommendationHistory {
+  readonly recordings = new Set<string>();
+  readonly works = new Set<string>();
+
+  restore(recordings: string[], works: string[]) {
+    this.recordings.clear();
+    this.works.clear();
+    for (const key of recordings) {
+      if (typeof key !== 'string' || !key) continue;
+      this.recordings.add(key);
+      // Older versions only persisted hash/id/mix and meta:artist:title.
+      if (!works.length && key.startsWith('meta:')) {
+        const title = fmWorkKey(key.slice(key.lastIndexOf(':') + 1));
+        if (title) this.works.add(title);
+      }
+    }
+    for (const key of works) if (typeof key === 'string' && key) this.works.add(key);
+    this.trim();
+  }
+
+  has(song: Song) {
+    return fmWorkKeys(song).some(key => this.works.has(key)) ||
+      getFmSongKeys(song).some(key => this.recordings.has(key) ||
+        (key.startsWith('hash:') && this.recordings.has(key.slice(5))));
+  }
+
+  remember(song: Song) {
+    for (const key of getFmSongKeys(song)) this.recordings.add(key);
+    for (const key of fmWorkKeys(song)) this.works.add(key);
+    this.trim();
+  }
+
+  private trim() {
+    // A recording can take seven slots. Keep the work window independent
+    // so extra quality hashes never displace titles from this history.
+    while (this.recordings.size > 2400) this.recordings.delete(this.recordings.values().next().value!);
+    while (this.works.size > 3000) this.works.delete(this.works.values().next().value!);
+  }
+}

@@ -19,7 +19,35 @@ function describe(song: Song) {
   };
 }
 
+// The last 19 published slots plus the candidate form the 20-song window.
+// Larger tiers are only for increasingly scarce supply. All co-credits count.
+type Credit = { artists: string[]; album: string };
+function tier(candidate: Credit, recent: Credit[]) {
+  let album = 0;
+  const counts = new Map<string, number>();
+  let level = 0;
+  for (let gap = 1; gap <= Math.min(19, recent.length); gap++) {
+    const prior = recent[recent.length - gap];
+    if (gap < 10 && candidate.album && candidate.album === prior.album && ++album >= 2) level = Math.max(level, 1);
+    for (const name of candidate.artists) {
+      if (!prior.artists.includes(name)) continue;
+      if (gap === 1) return 4;
+      const n = (counts.get(name) || 0) + 1;
+      counts.set(name, n);
+      if (gap < 5) level = 3;
+      else if (gap < 10 && n >= 2) level = Math.max(level, 2);
+      else if (n >= 3) level = Math.max(level, 1);
+    }
+  }
+  return level;
+}
+
+export function fmWindowTier(song: Song, preceding: Song[]) {
+  return tier(describe(song), preceding.slice(-19).map(describe));
+}
+
 export interface MixOptions {
+  maxTier?: number;
   personalized?: boolean;
   scores?: ReadonlyMap<string, number>;
   avoid?: ReadonlySet<string>;
@@ -44,9 +72,12 @@ export function mixFmSongs(candidates: Song[], preceding: Song[], limit: number,
     }
     let best = -1;
     let high = -Infinity;
+    let bestTier = options.maxTier ?? 4;
     for (let i = 0; i < pending.length; i++) {
       const c = pending[i];
       if (c.keys.some(key => used.has(key))) continue;
+      const level = tier(c, history);
+      if (level > bestTier) continue;
       let score = 0;
       if (c.lane) score += 12 * (FM_LANES[c.lane] * (count + 1) / 20 - lanes[c.lane]);
       // Source balance is secondary: when only one source can provide a lane, an
@@ -74,7 +105,7 @@ export function mixFmSongs(candidates: Song[], preceding: Song[], limit: number,
         if (gap < 10 && c.collection && c.collection === h.collection && ++sameList === 2) score -= 160;
       }
       if (c.genre && history.length >= 3 && history.slice(-3).every(x => x.genre === c.genre)) score -= 200;
-      if (score > high) { high = score; best = i; }
+      if (level < bestTier || score > high) { bestTier = level; high = score; best = i; }
     }
     if (best < 0) break;
     const picked = pending.splice(best, 1)[0];

@@ -10,14 +10,23 @@ import { useHomeSongRows } from '@/composables/useHomeSongRows';
 import { neteaseAccount } from '@/services/playback/neteaseUsage';
 import { getTrackKey } from '@/services/playback/trackUtils';
 import type { Song } from '@/types/music';
+import { seededShuffle } from '@/utils/shuffle';
 import HomeMediaShelf from './HomeMediaShelf.vue';
 
+const props = defineProps<{ shuffleSeed?: number }>();
 const lists = useMusicLists();
 const router = useRouter();
 const ui = useUiStore();
 const { describe, play } = useHomeSongRows();
-const cards = computed(() => lists.ordered.filter(item => item.count).slice(0, 5));
-const groups = computed(() => cards.value.map(card => lists.songsFor(card.id).slice(0, 3)));
+const cards = computed(() => {
+  const active = lists.ordered.filter(item => item.count);
+  return seededShuffle(active, props.shuffleSeed || 0).slice(0, 5);
+});
+const groups = computed(() =>
+  cards.value.map((card, i) =>
+    seededShuffle(lists.songsFor(card.id), props.shuffleSeed ? props.shuffleSeed * 31 + i + 1 : 0).slice(0, 3),
+  ),
+);
 const failed = ref(new Set<string>());
 const starting = ref('');
 void lists.hydrate();

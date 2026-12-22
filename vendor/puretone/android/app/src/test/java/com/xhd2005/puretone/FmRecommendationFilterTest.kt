@@ -11,6 +11,16 @@ class FmRecommendationFilterTest {
         NativeCatalogTrack(id = hash, hash = hash, title = title, artist = artist, mixSongId = songId)
 
     @Test
+    fun screenOffHistoryRetainsTitlesWhenQualityKeysRotateOut() {
+        val old = listOf("work:红色高跟鞋", "hash:old")
+        val picks = (1..1000).map { track("id$it", "song$it").copy(hashHigh = "high$it") }
+        val history = FmRecommendationFilter.updatedHistory(old, picks)
+        assertEquals(false, "hash:old" in history)
+        assertEquals(true, "work:红色高跟鞋" in history)
+        assertEquals(1001, history.count { it.startsWith("work:") })
+    }
+
+    @Test
     fun filtersArtistIdsAndCollaborationsBeforeSelectingScreenOffFmTracks() {
         val tracks = NativeTrackResolver.parsePersonalFmResponse("""
             {"data":{"song_list":[
@@ -123,5 +133,28 @@ class FmRecommendationFilterTest {
         assertEquals(pluginTrack.resolvedUrl, stream?.url)
         assertEquals("test", stream?.headers?.get("Referer"))
         assertEquals(null, resolver.resolveFreshTrackUrl(client, pluginTrack.copy(externalExpiresAt = 0L), session))
+    }
+
+    @Test
+    fun respectsJointCreditsAndRollingLimitsForTheActualSuccessor() {
+        val xs = (0..19).map { track("t$it", artist = "artist$it") }.toMutableList()
+        val singer = track("a", artist = "甲 / 乙")
+        for ((index, tier) in listOf(1 to 0, 6 to 0, 12 to 1, 15 to 2, 17 to 3, 19 to 4)) {
+            xs[index] = track("x$index", artist = "丙 feat. 乙")
+            assertEquals(tier, FmRecommendationFilter.windowTier(singer, xs))
+        }
+        val other = track("b", artist = "D")
+        assertEquals(listOf(other, singer), FmRecommendationFilter.spread(
+            listOf(singer, track("live", "曲名（Live）"), other), xs))
+    }
+
+    @Test
+    fun preservesRealTitlesAndRemovesDerivatives() {
+        for (t in listOf("Long Live", "Live Forever", "Cover Me", "Hey DJ", "夜的钢琴曲")) {
+            assertEquals(false, FmRecommendationFilter.nonStandard(t))
+        }
+        for (t in listOf("新歌 (2024Live)", "新歌（伴奏）", "新歌 (DJ小明版)", "曲名 - Remix")) {
+            assertEquals(true, FmRecommendationFilter.nonStandard(t))
+        }
     }
 }

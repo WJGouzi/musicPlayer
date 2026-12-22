@@ -530,6 +530,17 @@ textarea::placeholder {
   -webkit-overflow-scrolling: touch;
 }
 
+.am-queue-scroll {
+  position: relative;
+  overflow-anchor: none;
+}
+
+.am-queue-scroll::after {
+  content: '';
+  display: block;
+  height: max(0px, calc(100% - var(--queue-upcoming-height, 100%)));
+}
+
 .am-hscroll {
   overflow-x: auto;
   overflow-y: hidden;

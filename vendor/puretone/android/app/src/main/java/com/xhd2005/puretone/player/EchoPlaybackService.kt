@@ -54,7 +54,6 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheEvictor
 import androidx.media3.datasource.cache.CacheSpan
-import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -2838,22 +2837,33 @@ class EchoPlaybackService : MediaLibraryService() {
      * STATE_ENDED and appends it straight into `exoPlayer`, preventing Media3 from ever leaving
      * foreground or pausing between tracks during screen-off playback.
      */
+    private val audioProbe = AudioStreamProbe(okHttpClient)
     private val fmCursors = ConcurrentHashMap<Int, String>()
 
     private fun nativeFmPicks(
         session: NativeKugouSession, catalog: List<NativeCatalogTrack>, favorites: List<NativeCatalogTrack>,
+        cursor: Int,
     ): List<NativeCatalogTrack> {
         if (session.fmMode == "radio") return emptyList()
         val mixed = session.fmMode == "normal" && session.fmPoolId == 0
         val pools = if (mixed) FmRecommendationFilter.poolOrder(catalog) else listOf(session.fmPoolId)
+        val alternatives = mutableListOf<NativeCatalogTrack>()
         for (pool in pools) {
             val fetched = NativeTrackResolver.fetchNextFmBatch(
                 okHttpClient, session.copy(fmPoolId = pool), catalog.lastOrNull(), fmCursors[pool].orEmpty(),
             ) { fmCursors[pool] = it }
-            val fresh = freshNativeFmTracks(fetched, catalog, favorites, mixed)
-            if (fresh.isNotEmpty()) return fresh
+            val fresh = freshNativeFmTracks(fetched, catalog + alternatives, favorites, mixed)
+            if (fresh.isEmpty()) continue
+            if (!mixed) return fresh
+            alternatives.addAll(fresh)
+            if (fresh.any { FmRecommendationFilter.windowTier(it, catalog) == 0 }) break
         }
-        return emptyList()
+        // If all candidates repeat, try the other pools before relaxing, and
+        // never pre-fill a buffer of repeat tracks while playback is healthy.
+        val ranked = FmRecommendationFilter.spread(alternatives, catalog)
+        return ranked.filter {
+            FmRecommendationFilter.windowTier(it, catalog) == 0 || cursor >= catalog.lastIndex
+        }.take(3)
     }
 
     @Synchronized
@@ -2867,16 +2877,33 @@ class EchoPlaybackService : MediaLibraryService() {
         val blocked = excludedFmWorks
         val used = orderedKeys.toSet() + blocked.filter { it.startsWith("record:") }.map { it.removePrefix("record:") }
         val excluded = blocked + orderedKeys.filter { it.startsWith("work:") }.map { it.removePrefix("work:") }
-        val fresh = FmRecommendationFilter.fresh(tracks, catalog + favorites, used, excluded)
-        val picks = if (mixed) FmRecommendationFilter.spread(fresh, catalog).take(3) else fresh
-        if (picks.isEmpty()) return picks
-        val nextHistory = LinkedHashSet(orderedKeys)
-        picks.forEach {
-            nextHistory.addAll(FmRecommendationFilter.keys(it))
-            nextHistory.addAll(FmRecommendationFilter.workKeys(it).map { key -> "work:" + key })
-        }
-        resumePrefs.edit().putString("fm.discovery.ordered", nextHistory.toList().takeLast(3000).joinToString("\n")).apply()
-        return picks
+        val eligible = if (mixed) tracks.filterNot { FmRecommendationFilter.nonStandard(it.title) } else tracks
+        return FmRecommendationFilter.fresh(eligible, catalog + favorites, used, excluded)
+    }
+
+    // A fetched batch is local to the worker. Only the verified successor may
+    // cross the bridge. Failed candidates must not leave holes in queue indices.
+    private fun acceptCatalogTrack(
+        snapshot: List<NativeCatalogTrack>, index: Int, track: NativeCatalogTrack,
+    ): Boolean {
+        if (index < snapshot.size) return nativeQueueCatalog.getOrNull(index)?.id == track.id
+        if (currentPlayMode != "fm" || nativeQueueCatalog.size != snapshot.size ||
+            nativeQueueCatalog.lastOrNull()?.id != snapshot.lastOrNull()?.id || nowExcludedFromFm(track)) return false
+        nativeQueueCatalog.add(track)
+        nativeAppendedFmTracks.add(track)
+        val history = resumePrefs.getString("fm.discovery.ordered", null)?.lines()
+            ?: resumePrefs.getStringSet("fm.discovery.history", emptySet()).orEmpty().toList()
+        val nextHistory = FmRecommendationFilter.updatedHistory(history, listOf(track))
+        resumePrefs.edit().putString("fm.discovery.ordered", nextHistory.joinToString("\n")).apply()
+        return true
+    }
+
+    // The cloud likes or WebView history can change during a network request.
+    private fun nowExcludedFromFm(track: NativeCatalogTrack): Boolean {
+        val excluded = excludedFmWorks
+        return FmRecommendationFilter.blocksArtist(track, excluded) ||
+            FmRecommendationFilter.workKeys(track).any { it in excluded } ||
+            FmRecommendationFilter.keys(track).any { "record:$it" in excluded }
     }
 
     private fun launchProactiveNativeLookahead(expectedSeq: Int, replaceStaleSecond: Boolean) {
@@ -2899,17 +2926,8 @@ class EchoPlaybackService : MediaLibraryService() {
                 (workingCatalog.isEmpty() || curIdx + 3 >= workingCatalog.size) &&
                 sessionSnap.hasValidDeviceIdentity()
             ) {
-                val deduped = nativeFmPicks(sessionSnap, workingCatalog, favoritesSnapshot)
-                if (deduped.isNotEmpty()) {
-                    workingCatalog = workingCatalog + deduped
-                    mainHandler.post {
-                        if (currentPlayMode != "fm" || expectedSeq != currentTrackSeq ||
-                            nativeQueueCatalog.lastOrNull()?.id != catalogSnapshot.lastOrNull()?.id ||
-                            deduped.any { FmRecommendationFilter.blocksArtist(it, excludedFmWorks) }) return@post
-                        nativeQueueCatalog.addAll(deduped)
-                        nativeAppendedFmTracks.addAll(deduped)
-                    }
-                }
+                val deduped = nativeFmPicks(sessionSnap, workingCatalog, favoritesSnapshot, curIdx)
+                if (deduped.isNotEmpty()) workingCatalog = workingCatalog + deduped
             }
 
             if (workingCatalog.isEmpty()) return@launch
@@ -2934,10 +2952,12 @@ class EchoPlaybackService : MediaLibraryService() {
                     appContext = applicationContext,
                     allowTrial = false,
                 )
-                if (resolved != null && resolved.url.isNotBlank()) {
+                if (resolved != null && resolved.url.isNotBlank() &&
+                    (playModeSnap != "fm" || audioProbe.check(applicationContext, resolved) == true)) {
+                    val queueIndex = nextIdx.coerceAtMost(catalogSnapshot.size)
                     val freshEntry = QueuedTrackEntry(
-                        mediaId = makeUniqueMediaId(expectedSeq + 1, nextIdx, candidateTrack.toMetadataPayload()),
-                        queueIndex = nextIdx,
+                        mediaId = makeUniqueMediaId(expectedSeq + 1, queueIndex, candidateTrack.toMetadataPayload()),
+                        queueIndex = queueIndex,
                         url = resolved.url,
                         headers = resolved.headers,
                         metadata = candidateTrack.toMetadataPayload().copy(
@@ -2953,7 +2973,8 @@ class EchoPlaybackService : MediaLibraryService() {
                     )
                     mainHandler.post {
                         if (expectedSeq != currentTrackSeq || !isPlayerReady()) return@post
-                        if (revision != upcomingRevision || nativeQueueCatalog.getOrNull(nextIdx)?.id != candidateTrack.id) return@post
+                        if (revision != upcomingRevision || (queuedTracks.size >= 2 && !replaceStaleSecond)) return@post
+                        if (!acceptCatalogTrack(catalogSnapshot, nextIdx, candidateTrack)) return@post
                         if (replaceStaleSecond && queuedTracks.size >= 2) {
                             queuedTracks[1] = freshEntry
                         } else if (queuedTracks.size < 2) {
@@ -2966,7 +2987,7 @@ class EchoPlaybackService : MediaLibraryService() {
                         PlaybackFlightRecorder.record(
                             applicationContext,
                             "LOOKAHEAD_OK",
-                            "seq=$expectedSeq -> qIdx=$nextIdx (${candidateTrack.title}), q=${resolved.quality}",
+                            "seq=$expectedSeq -> qIdx=$queueIndex (${candidateTrack.title}), q=${resolved.quality}",
                         )
                     }
                     return@launch
@@ -3105,21 +3126,12 @@ class EchoPlaybackService : MediaLibraryService() {
                 (workingCatalog.isEmpty() || baseIdx + 2 >= workingCatalog.size) &&
                 sessionSnap.hasValidDeviceIdentity()
             ) {
-                var deduped = nativeFmPicks(sessionSnap, workingCatalog, favoritesSnapshot)
+                var deduped = nativeFmPicks(sessionSnap, workingCatalog, favoritesSnapshot, baseIdx)
                 if (deduped.isEmpty() && sessionSnap.fmMode != "radio") {
                     kotlinx.coroutines.delay(900L)
-                    deduped = nativeFmPicks(sessionSnap, workingCatalog, favoritesSnapshot)
+                    deduped = nativeFmPicks(sessionSnap, workingCatalog, favoritesSnapshot, baseIdx)
                 }
-                if (deduped.isNotEmpty()) {
-                    workingCatalog = workingCatalog + deduped
-                    mainHandler.post {
-                        if (currentPlayMode != "fm" || expectedSeq != currentTrackSeq ||
-                            nativeQueueCatalog.lastOrNull()?.id != catalogSnapshot.lastOrNull()?.id ||
-                            deduped.any { FmRecommendationFilter.blocksArtist(it, excludedFmWorks) }) return@post
-                        nativeQueueCatalog.addAll(deduped)
-                        nativeAppendedFmTracks.addAll(deduped)
-                    }
-                }
+                if (deduped.isNotEmpty()) workingCatalog = workingCatalog + deduped
             }
 
             if (workingCatalog.isEmpty()) {
@@ -3152,10 +3164,12 @@ class EchoPlaybackService : MediaLibraryService() {
                     appContext = applicationContext,
                     allowTrial = false,
                 )
-                if (resolved != null && resolved.url.isNotBlank()) {
+                if (resolved != null && resolved.url.isNotBlank() &&
+                    (playModeSnap != "fm" || audioProbe.check(applicationContext, resolved) == true)) {
+                    val queueIndex = nextIdx.coerceAtMost(catalogSnapshot.size)
                     val entry = QueuedTrackEntry(
-                        mediaId = makeUniqueMediaId(expectedSeq + 1, nextIdx, candidateTrack.toMetadataPayload()),
-                        queueIndex = nextIdx,
+                        mediaId = makeUniqueMediaId(expectedSeq + 1, queueIndex, candidateTrack.toMetadataPayload()),
+                        queueIndex = queueIndex,
                         url = resolved.url,
                         headers = resolved.headers,
                         metadata = candidateTrack.toMetadataPayload().copy(
@@ -3171,13 +3185,13 @@ class EchoPlaybackService : MediaLibraryService() {
                     )
                     mainHandler.post {
                         if (expectedSeq != currentTrackSeq || !isPlayerReady()) return@post
-                        if (nativeQueueCatalog.getOrNull(nextIdx)?.id != candidateTrack.id) return@post
-                        nativeQueueCursor = nextIdx
+                        if (!acceptCatalogTrack(catalogSnapshot, nextIdx, candidateTrack)) return@post
+                        nativeQueueCursor = queueIndex
                         consecutiveNativeSkips = (tries - 1).coerceAtLeast(0)
                         PlaybackFlightRecorder.record(
                             applicationContext,
                             "AUTO_NEXT_OK",
-                            "seq=$expectedSeq -> qIdx=$nextIdx (${candidateTrack.title}), skips=$consecutiveNativeSkips",
+                            "seq=$expectedSeq -> qIdx=$queueIndex (${candidateTrack.title}), skips=$consecutiveNativeSkips",
                         )
                         commitNativeDirectEntry(entry, emptyList())
                     }
@@ -3347,7 +3361,7 @@ class EchoPlaybackService : MediaLibraryService() {
         val factory = audioCacheDataSourceFactory ?: return
         val targets = entries.asSequence().filter {
             it.url.startsWith("http", ignoreCase = true) && !it.cacheKey.isNullOrBlank()
-        }.distinctBy { it.cacheKey }.take(8).toList()
+        }.distinctBy { it.cacheKey }.take(12).toList()
         val wanted = targets.mapNotNull { it.cacheKey }.toSet()
         for (key in upcomingPrecacheJobs.keys.toList()) {
             if (key !in wanted) upcomingPrecacheJobs.remove(key)?.cancel()
@@ -3369,7 +3383,21 @@ class EchoPlaybackService : MediaLibraryService() {
                             .setLength(MAX_PRECACHE_TRACK_BYTES)
                             .build()
                         runInterruptible {
-                            CacheWriter(factory.createDataSource(), spec, ByteArray(16 * 1024), null).cache()
+                            // CacheWriter can retry a failed range as an unlimited
+                            // download. Stop after the prefix even if the CDN ignores Range.
+                            val source = factory.createDataSource()
+                            val buffer = ByteArray(16 * 1024)
+                            var remaining = MAX_PRECACHE_TRACK_BYTES
+                            try {
+                                source.open(spec)
+                                while (remaining > 0 && !Thread.currentThread().isInterrupted) {
+                                    val n = source.read(buffer, 0, minOf(remaining.toInt(), buffer.size))
+                                    if (n <= 0) break
+                                    remaining -= n
+                                }
+                            } finally {
+                                source.close()
+                            }
                         }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled

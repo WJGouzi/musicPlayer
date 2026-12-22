@@ -13,10 +13,11 @@ import { useBlockedArtistsStore } from '@/stores/blockedArtists';
 import { usePlayerStore } from '@/stores/player';
 import { withDeadline } from '@/services/playback/streamPreparation';
 import { rankPreview } from '@/services/playback/rankPlayability';
+import { seededShuffle } from '@/utils/shuffle';
 import type { Song } from '@/types/music';
 import HomeMediaShelf from './HomeMediaShelf.vue';
 
-const props = defineProps<{ charts: RankChartSummary[] }>();
+const props = defineProps<{ charts: RankChartSummary[]; shuffleSeed?: number }>();
 const emit = defineEmits<{ open: []; detail: [chart: RankChartSummary] }>();
 const { t } = useI18n();
 const { describe, play } = useHomeSongRows();
@@ -26,7 +27,14 @@ const network = useNetworkStore();
 const candidates = new Map<number, Song[]>();
 const previews = ref<Record<number, Song[]>>({});
 const finished = ref(new Set<number>());
-const groups = computed(() => props.charts.map(chart => player.filterRecommendedSongs(previews.value[chart.rankId] || [])));
+const groups = computed(() =>
+  props.charts.map((chart, i) =>
+    seededShuffle(
+      player.filterRecommendedSongs(previews.value[chart.rankId] || []),
+      props.shuffleSeed ? props.shuffleSeed * 17 + i + 1 : 0,
+    ),
+  ),
+);
 const pending = new Map<number, symbol>();
 let active = true;
 
@@ -68,6 +76,15 @@ function warmCharts() {
     if (!finished.value.has(rankId) && !pending.has(rankId)) void load(rankId, true);
   }
 }
+watch(
+  () => props.shuffleSeed,
+  (seed, prev) => {
+    if (seed && seed !== prev) {
+      candidates.clear();
+      for (const { rankId } of props.charts) void load(rankId, false);
+    }
+  },
+);
 
 watch(() => props.charts, () => {
   pending.clear();

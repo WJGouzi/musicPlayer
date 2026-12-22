@@ -23,6 +23,7 @@ keystore.properties
 /*.zip
 /tingyu-*.mp4
 /tingyu-*-gallery.jpg
+/exports/
 /.trae-html-share-packages/
 __pycache__/
 *.pyc

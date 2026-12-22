@@ -204,6 +204,45 @@ describe('bundled NetEase plugin and player',()=>{
       {...song,id:'ncm_3',title:'夏日微风 (Live)'},{...song,id:'ncm_4',artist:'另一人'},
       {...song,id:'ncm_5',duration:245}]).map(s=>s.id)).toEqual(['local:1','ncm_3','ncm_4','ncm_5']);
   });
+  it('prefers NetEase personal FM roaming and filters non-standard versions before falling back to daily feed',async()=>{
+    let round=0;
+    response=p=>{
+      if(p.endsWith('/radio/get')){
+        round++;
+        return {code:200,data:[
+          {id:200+round,name:'漫游正式版',artists:[{name:song.artist}],album:{name:'海岸',picUrl:'http://mock/cover.jpg'},duration:217000},
+          {id:300+round,name:'漫游歌曲 (Live)',artists:[{name:song.artist}],album:{name:'现场'},duration:217000},
+          {id:400+round,name:'漫游歌曲（伴奏）',artists:[{name:song.artist}],album:{name:'伴奏'},duration:217000},
+        ]};
+      }
+      if(p.endsWith('recommend/songs')) return {code:200,data:{dailySongs:[meta(8)]}};
+      return null;
+    };
+    await activate();
+    const first=await pluginRuntime.discoverFm(id,0);
+    const second=await pluginRuntime.discoverFm(id,1);
+    expect(first.songs.map(s=>s.id)).toEqual(['ncm_201']);
+    expect(second.songs.map(s=>s.id)).toEqual(['ncm_202']);
+    expect(first.songs[0].coverUrl).toBe('https://mock/cover.jpg');
+    expect(calls.filter(p=>p.endsWith('/radio/get'))).toHaveLength(2);
+    expect(calls.some(p=>p.endsWith('recommend/songs'))).toBe(false);
+  });
+  it('limits odd daily fallback to two heart-artist expansions and filters the daily feed itself',async()=>{
+    response=p=>{
+      if(p.endsWith('/user/playlist'))return {playlist:[{id:81,userId:42,specialType:5,trackCount:1}]};
+      if(p.endsWith('/playlist/detail'))return {playlist:{id:81,userId:42,tracks:[meta(100)]}};
+      if(p.endsWith('/player/url/v1'))return {code:200,data:[stream(100)]};
+      if(p.endsWith('/radio/get'))return {code:200,data:[]};
+      if(p.endsWith('recommend/songs'))return {code:200,data:{dailySongs:[{...meta(803),name:'歌曲 (Live)'},meta(804)]}};
+      if(p.endsWith('/cloudsearch/pc'))return {code:200,result:{songs:Array.from({length:18},(_,i)=>meta(600+i))}};
+    };
+    await activate();
+    await vi.waitFor(()=>expect(neteaseAccount.value?.likes).toHaveLength(1));
+    const result=await pluginRuntime.discoverFm(id,1);
+    expect(result.songs.map(s=>s.id)).toEqual(['ncm_804','ncm_600','ncm_601']);
+    expect(result.songs.filter(s=>s.fm?.artistSearch)).toHaveLength(2);
+  });
+
   it('rotates personalized recommendations without calling the daily feed on every FM page',async()=>{
     response=p=>p.endsWith('recommend/songs')?{code:200,data:{dailySongs:[meta(8),meta(9),meta(10)]}}:null;
     await activate();
