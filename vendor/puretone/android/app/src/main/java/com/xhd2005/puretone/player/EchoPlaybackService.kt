@@ -876,6 +876,19 @@ class EchoPlaybackService : MediaLibraryService() {
                 }
                 scheduleAudioRouteRecovery(label)
             }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                if (removedDevices.isNullOrEmpty()) return
+                val disconnected = removedDevices.filter {
+                    it.isSink && isHeadphoneOrExternalOutputDisconnectType(it.type)
+                }
+                if (disconnected.isEmpty()) return
+                val label = disconnected.joinToString(",") { d ->
+                    val name = d.productName?.toString()?.trim().orEmpty()
+                    if (name.isNotEmpty()) "$name(t=${d.type})" else "type=${d.type}"
+                }
+                pauseImmediatelyForDisconnect("HEADPHONE_DISCONNECTED", "Device removed ($label) -> pausing")
+            }
         }
         audioDeviceCallback = cb
         try {
@@ -1035,15 +1048,42 @@ class EchoPlaybackService : MediaLibraryService() {
         syncWidgetState()
     }
 
+    private fun pauseImmediatelyForDisconnect(event: String, detail: String) {
+        val run = {
+            audioRouteRecoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+            audioRouteRecoveryRunnable = null
+            if (isPlayerReady() && (exoPlayer.isPlaying || exoPlayer.playWhenReady || fadingOutDeckIndex >= 0)) {
+                pausedByTransientFocusLoss = false
+                PlaybackFlightRecorder.record(applicationContext, event, detail)
+                pauseAllDecksForInterrupt(notifyJs = true)
+                bridgeListener?.onMediaCommand("pause", null)
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) run()
+        else mainHandler.postAtFrontOfQueue(run)
+    }
+
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                mainHandler.post {
-                    if (isPlayerReady() && (exoPlayer.isPlaying || fadingOutDeckIndex >= 0)) {
-                        pausedByTransientFocusLoss = false
-                        PlaybackFlightRecorder.record(applicationContext, "BECOMING_NOISY", "Output disconnected -> pausing")
-                        pauseAllDecksForInterrupt(notifyJs = true)
-                        bridgeListener?.onMediaCommand("pause", null)
+            val action = intent?.action ?: return
+            when (action) {
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+                    pauseImmediatelyForDisconnect("BECOMING_NOISY", "Output disconnected -> pausing")
+                }
+                AudioManager.ACTION_HEADSET_PLUG -> {
+                    if (intent.getIntExtra("state", -1) == 0) {
+                        pauseImmediatelyForDisconnect("HEADSET_UNPLUGGED", "Wired headset unplugged -> pausing")
+                    }
+                }
+                "android.bluetooth.device.action.ACL_DISCONNECTED" -> {
+                    pauseImmediatelyForDisconnect("BT_ACL_DISCONNECTED", "Bluetooth ACL disconnected -> pausing")
+                }
+                "android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED",
+                "android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED",
+                "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED" -> {
+                    val state = intent.getIntExtra("android.bluetooth.profile.extra.STATE", -1)
+                    if (state == 0 /* BluetoothProfile.STATE_DISCONNECTED */) {
+                        pauseImmediatelyForDisconnect("BT_PROFILE_DISCONNECTED", "$action -> pausing")
                     }
                 }
             }
@@ -1805,8 +1845,15 @@ class EchoPlaybackService : MediaLibraryService() {
         ContextCompat.registerReceiver(
             this,
             noisyReceiver,
-            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            IntentFilter().apply {
+                addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+                addAction(AudioManager.ACTION_HEADSET_PLUG)
+                addAction("android.bluetooth.device.action.ACL_DISCONNECTED")
+                addAction("android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED")
+                addAction("android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED")
+                addAction("android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED")
+            },
+            ContextCompat.RECEIVER_EXPORTED,
         )
         ContextCompat.registerReceiver(
             this,
@@ -6713,6 +6760,19 @@ class EchoPlaybackService : MediaLibraryService() {
                 deviceType == 22 ||    // AudioDeviceInfo.TYPE_USB_HEADSET
                 deviceType == 11 ||    // AudioDeviceInfo.TYPE_USB_DEVICE
                 deviceType == 23       // AudioDeviceInfo.TYPE_HEARING_AID
+        }
+
+        /**
+         * Broad disconnect detector covering every headphone / external audio sink protocol
+         * (wired 3.5mm, USB-C/digital, USB accessory, Bluetooth A2DP/SCO, BLE Audio, Hearing Aid, line/AUX).
+         */
+        fun isHeadphoneOrExternalOutputDisconnectType(deviceType: Int): Boolean {
+            return isExternalMusicOutputDeviceType(deviceType) ||
+                deviceType == 7 ||     // AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                deviceType == 12 ||    // AudioDeviceInfo.TYPE_USB_ACCESSORY
+                deviceType == 5 ||     // AudioDeviceInfo.TYPE_LINE_ANALOG
+                deviceType == 6 ||     // AudioDeviceInfo.TYPE_LINE_DIGITAL
+                deviceType == 19       // AudioDeviceInfo.TYPE_AUX_LINE
         }
 
         /**

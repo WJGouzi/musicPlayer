@@ -32,6 +32,7 @@ import iconDownload from '@iconify/icons-tabler/download';
 import iconPlayerTrackNext from '@iconify/icons-tabler/player-track-next';
 import iconTrash from '@iconify/icons-tabler/trash';
 import iconAdjustments from '@iconify/icons-tabler/adjustments';
+import iconAdjustmentsFilled from '@iconify/icons-tabler/adjustments-filled';
 import iconMicrophone2 from '@iconify/icons-tabler/microphone-2';
 import iconWand from '@iconify/icons-tabler/wand';
 import iconDeviceMobileRotated from '@iconify/icons-tabler/device-mobile-rotated';
@@ -66,6 +67,8 @@ import { preloadAndDecodeImage, useDecodedCover } from '@/composables/useDecoded
 import { useQueueViewport } from '@/composables/useQueueViewport';
 import { useResponsiveViewport } from '@/composables/useResponsiveViewport';
 import TingYuLoadMore from '@/components/TingYuLoadMore.vue';
+import SoundEffectDockSheet from '@/components/SoundEffectDockSheet.vue';
+import { useSoundProfilesStore } from '@/stores/soundProfiles';
 import { QUEUE_TARGET, usePlayerStore } from '@/stores/player';
 import { usePluginsStore } from '@/stores/plugins';
 import { useSettingsStore } from '@/stores/settings';
@@ -1777,9 +1780,21 @@ const fluidBgActive = computed(
     !ui.artistPickerCandidates,
 );
 
-function openAudioEffectSheet() {
+const soundProfiles = useSoundProfilesStore();
+const soundDockOpen = ref(false);
+
+const hasAnySoundActive = computed(
+  () =>
+    soundProfiles.hasActiveProfile ||
+    settings.songEffectId !== 'off' ||
+    Boolean(settings.spatialEffectId) ||
+    settings.eqPreset !== 'flat',
+);
+
+function openSoundDockSheet() {
   echoSystem.haptic('light');
-  ui.audioEffectSheetOpen = true;
+  void soundProfiles.hydrate();
+  soundDockOpen.value = true;
 }
 
 function pluginFooterIconFor(iconName: string) {
@@ -2443,12 +2458,15 @@ onUnmounted(() => {
             <button
               type="button"
               class="np-tool-btn am-tap"
-              :class="{ 'is-on': ui.audioEffectSheetOpen }"
+              :class="{ 'is-on': soundDockOpen || ui.audioEffectSheetOpen || hasAnySoundActive }"
               :aria-label="t('audio.sheetTitle')"
               data-np-audio-pill
-              @click="openAudioEffectSheet"
+              @click="openSoundDockSheet"
             >
-              <Icon :icon="iconAdjustments" class="w-6 h-6" />
+              <Icon
+                :icon="hasAnySoundActive ? iconAdjustmentsFilled : iconAdjustments"
+                class="w-6 h-6"
+              />
             </button>
 
             <button
@@ -2692,11 +2710,15 @@ onUnmounted(() => {
               <div class="np-footer-bar">
                 <button
                   type="button"
-                  class="np-tool-btn relative am-tap"
+                  class="np-tool-btn am-tap"
+                  :class="{ 'is-on': soundDockOpen || ui.audioEffectSheetOpen || hasAnySoundActive }"
                   :aria-label="t('audio.sheetTitle')"
-                  @click="openAudioEffectSheet"
+                  @click="openSoundDockSheet"
                 >
-                  <Icon :icon="iconAdjustments" class="w-5.5 h-5.5" />
+                  <Icon
+                    :icon="hasAnySoundActive ? iconAdjustmentsFilled : iconAdjustments"
+                    class="w-5.5 h-5.5"
+                  />
                 </button>
                 <button
                   v-if="plugins.hasDeviceConnectCapability"
@@ -2894,6 +2916,11 @@ onUnmounted(() => {
       </div>
 
       <QueuePicker v-if="ui.playerPanel === 'queue-picker'" @added="revealAddedSongs" />
+      <SoundEffectDockSheet
+        :open="soundDockOpen"
+        @close="soundDockOpen = false"
+        @open-legacy="ui.audioEffectSheetOpen = true"
+      />
       <Transition name="art-preview">
         <div v-if="ui.playerPanel === 'cover'" class="cover-lightbox" role="dialog" aria-modal="true"
           aria-label="封面原图" :style="{ '--art-origin': previewOrigin }" @click="closeCover" @contextmenu.prevent>
